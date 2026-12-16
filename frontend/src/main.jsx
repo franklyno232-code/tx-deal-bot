@@ -2,8 +2,9 @@ import React, { useState, useEffect } from 'react';
 import ReactDOM from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = 'https://supabase.co';
-const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVrd3dicW10bXlmcnN0eHZ6bmxvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczOTU3NTUsImV4cCI6MjExMjk3MTc1NX0.9C96extpA59i5jXAql8vRcHTUHVU8u38N1VYhS7Bszw';
+const SUPABASE_URL = 'https://' + 'ukwwbqmtmyfrstxvznlo.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_nAllZGO21inhIqkCCdKCtA_do7MJNin';
+
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 function App() {
@@ -70,7 +71,7 @@ function App() {
       `Terms: Sold AS-IS, 14-day cash close, $1,000 non-refundable earnest money deposit.\n` +
       `--------------------------------------------------`;
     navigator.clipboard.writeText(contractText);
-    alert('Texas Assignment Contract copied to clipboard! Ready to send to Title Company / Buyer.');
+    alert('Texas Assignment Contract copied to clipboard!');
   }
 
   if (!session) {
@@ -123,7 +124,8 @@ function App() {
             {leads.map(lead => (
               <div key={lead.id} style={{ background:'#1e293b', borderRadius:'12px', overflow:'hidden', borderLeft:'4px solid #10b981' }}>
                 {lead.image_url && (
-                  <img src={lead.image_url} alt={lead.address} style={{ width:'100%', height:'150px', objectFit:'cover' }} />
+                  <img src={lead.image_url} alt={lead.address} onError={(e) => { e.target.style.display = 'none'; }}
+                    style={{ width:'100%', height:'150px', objectFit:'cover' }} />
                 )}
                 <div style={{ padding:'16px' }}>
                   <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'8px' }}>
@@ -172,3 +174,5 @@ function App() {
     </div>
   );
 }
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
