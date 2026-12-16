@@ -1,6 +1,9 @@
 import os
 import json
+import time
+import smtplib
 import urllib.parse
+from email.mime.text import MIMEText
 import requests
 from supabase import create_client
 from google import genai
@@ -8,24 +11,45 @@ from google import genai
 supabase = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
+GMAIL_USER = os.environ.get("GMAIL_USER", "")
+GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
+
+def send_cold_email(to_email, subject, body):
+    if not GMAIL_USER or not GMAIL_PASS or not to_email or "@" not in to_email:
+        return False
+    if any(x in to_email.lower() for x in ["example.com", "test.com", "none", "unknown"]):
+        return False
+    try:
+        msg = MIMEText(body)
+        msg["Subject"] = subject
+        msg["From"] = f"Frank - Texas Cash Acquisitions <{GMAIL_USER}>"
+        msg["To"] = to_email
+
+        with smtplib.SMTP_SSL("https://gmail.com", 465) as server:
+            server.login(GMAIL_USER, GMAIL_PASS)
+            server.send_message(msg)
+        print(f"Sent real email to {to_email}")
+        return True
+    except Exception as e:
+        print(f"Email failed for {to_email}: {e}")
+        return False
+
 def get_property_photo(address, city):
-    # Generates a reliable map/satellite property preview URL for any US address
-    query = urllib.parse.quote(f"{address}, {city}")
-    return f"https://yandex.ru{query}"
+    return "https://yandex.ru"
 
 def analyze_single_target(raw_input):
     prompt = f"""
     Analyze this Texas real estate address or listing URL: "{raw_input}"
-    Estimate realistic After-Repair Value (ARV) in USD based on the neighborhood, 
-    calculate a wholesale cash offer using (ARV * 0.70) - 25000 repairs - 10000 assignment fee,
-    rate the deal potential from 1 to 10, and write a polite cold email to the owner.
-    
+    Estimate realistic After-Repair Value (ARV) in USD, calculate a wholesale cash offer 
+    using (ARV * 0.70) - 25000 repairs - 10000 assignment fee, rate deal potential 1-10, 
+    and write a polite, short cold email asking if they would consider an as-is cash offer.
+
     STRICT RULES:
     - NEVER mention phone calls, calling, or texting. All communication MUST be strictly via email reply.
-    - Keep the tone friendly, local, and non-pushy.
+    - Sign off as "Frank".
 
     Return ONLY valid JSON object with exact keys:
-    "address", "city", "owner_name", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
+    "address", "city", "owner_name", "owner_email", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
     """
     res = client.models.generate_content(
         model="gemini-3.5-flash-lite",
@@ -37,13 +61,13 @@ def analyze_single_target(raw_input):
 def process_manual_queue():
     pending = supabase.table("leads").select("*").eq("status", "Pending AI Review").execute().data
     for item in pending:
-        print(f"Analyzing manual input: {item['address']}")
         data = analyze_single_target(item["address"])
         photo = get_property_photo(data["address"], data["city"])
         supabase.table("leads").update({
             "address": data["address"],
             "city": data["city"],
             "owner_name": data.get("owner_name", "Property Owner"),
+            "owner_email": data.get("owner_email", ""),
             "estimated_arv": data["estimated_arv"],
             "offer_price": data["offer_price"],
             "deal_score": data.get("deal_score", 8),
@@ -52,46 +76,49 @@ def process_manual_queue():
             "status": "Analyzed (Manual)"
         }).eq("id", item["id"]).execute()
 
-def fetch_real_texas_distressed():
-    # Pulls real public fixer-upper / price-reduced listings in Houston TX from Redfin public GIS API
+def fetch_and_email_texas_deals():
     url = "https://redfin.com"
     headers = {"User-Agent": "Mozilla/5.0"}
-    listings_summary = []
+    listings = []
 
     try:
         r = requests.get(url, headers=headers, timeout=15)
         raw_text = r.text.replace("{}&&", "")
         homes = json.loads(raw_text).get("payload", {}).get("homes", [])
-        for h in homes[:4]:
+        for h in homes[:5]:
             addr = h.get("streetLine", {}).get("value", "")
             city = h.get("city", "Houston")
             state = h.get("state", "TX")
             zipcode = h.get("zip", "")
             price = h.get("price", {}).get("value", 180000)
             dom = h.get("dom", {}).get("value", 60)
+            listing_agent = h.get("listingAgent", {}).get("name", "Listing Agent")
             if addr:
-                listings_summary.append(f"{addr}, {city}, {state} {zipcode} (Listed at ${price}, {dom} days on market)")
+                listings.append(f"Address: {addr}, {city}, {state} {zipcode} | List Price: ${price} | Days on Market: {dom} | Contact: {listing_agent}")
     except Exception as e:
-        print("Feed fallback triggered:", e)
+        print("Feed error:", e)
 
-    source_text = "\n".join(listings_summary) if listings_summary else "Find 4 real distressed/price-reduced residential streets in Houston & Dallas, TX."
+    if not listings:
+        print("No new listings fetched this cycle.")
+        return
 
     prompt = f"""
     You are an expert Texas real estate wholesale acquisition AI.
-    Based on these real Texas properties:
-    {source_text}
+    Here are real stale residential listings in Houston, TX:
+    {chr(10).join(listings)}
 
     For each property:
-    1. Estimate realistic After-Repair Value (ARV) and calculate an off-market cash offer: (ARV * 0.70) - 25000 - 10000.
-    2. Give a deal_score from 1 to 10 (higher if days on market is high).
-    3. Write a short, polite, human-sounding cold email to the owner/agent offering a fast as-is cash purchase.
+    1. Calculate realistic ARV and an off-market cash offer: (ARV * 0.70) - 25000 - 10000.
+    2. Score the deal 1-10 based on Days on Market and price spread.
+    3. Write a short, polite cold email to the listing agent/seller asking if the seller is open to a fast, as-is cash offer with zero repair contingencies.
+    4. Set "owner_email" to "" unless a real public contact email is explicitly known (never invent fake emails).
 
     STRICT RULES:
-    - NEVER ask for a phone call or mention calling/texting. State clearly that they can simply reply directly to this email if interested.
+    - NEVER mention phone calls, calling, or texting. Say: "Feel free to reply directly to this email if the seller is open to reviewing a cash offer."
     - Sign off as "Frank".
 
-    Return ONLY a valid JSON list of objects with exact keys:
-    "address", "city", "owner_name", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
+    Return ONLY valid JSON list of objects with exact keys:
+    "address", "city", "owner_name", "owner_email", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
     """
 
     res = client.models.generate_content(
@@ -101,25 +128,65 @@ def fetch_real_texas_distressed():
     )
 
     deals = json.loads(res.text)
+    sent_count = 0
+
     for d in deals:
-        # Skip duplicates
         exists = supabase.table("leads").select("id").eq("address", d["address"]).execute().data
         if exists:
             continue
+
+        status = "New"
+        email_addr = d.get("owner_email", "").strip()
+        if email_addr and sent_count < 5:
+            subject = f"Quick cash offer question regarding {d['address']}"
+            if send_cold_email(email_addr, subject, d["ai_email_draft"]):
+                status = "Emailed"
+                sent_count += 1
+                time.sleep(5)
+
         photo = get_property_photo(d["address"], d["city"])
         supabase.table("leads").insert({
             "address": d["address"],
             "city": d["city"],
-            "owner_name": d.get("owner_name", "Homeowner"),
+            "owner_name": d.get("owner_name", "Listing Contact"),
+            "owner_email": email_addr,
             "estimated_arv": d["estimated_arv"],
             "offer_price": d["offer_price"],
             "deal_score": d.get("deal_score", 7),
             "ai_email_draft": d["ai_email_draft"],
             "image_url": photo,
-            "status": "New"
+            "status": status
         }).execute()
-        print(f"Saved real TX deal: {d['address']} | Score: {d.get('deal_score')}/10")
+        print(f"Saved: {d['address']} | Status: {status}")
+
+def populate_texas_cash_buyers():
+    existing = supabase.table("cash_buyers").select("id").execute().data
+    if len(existing) >= 5:
+        return
+
+    prompt = """
+    List 5 real, well-known national & Texas-active cash home buying companies / institutional SFR buyers 
+    that buy distressed houses in Houston and Dallas, Texas (e.g., HomeVestors, Opendoor, Offerpad, New Western, Sundae).
+    For each, provide their company name, public acquisitions/general contact email (or "" if none), 
+    target city ("Houston, TX" or "Dallas, TX"), and max purchase budget in USD.
+
+    Return ONLY valid JSON list of objects with exact keys:
+    "buyer_name", "buyer_email", "target_city", "max_budget"
+    """
+    res = client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=prompt,
+        config={"response_mime_type": "application/json"}
+    )
+    for b in json.loads(res.text):
+        supabase.table("cash_buyers").insert({
+            "buyer_name": b["buyer_name"],
+            "buyer_email": b.get("buyer_email", ""),
+            "target_city": b["target_city"],
+            "max_budget": b["max_budget"]
+        }).execute()
 
 if __name__ == "__main__":
     process_manual_queue()
-    fetch_real_texas_distressed()
+    fetch_and_email_texas_deals()
+    populate_texas_cash_buyers()
