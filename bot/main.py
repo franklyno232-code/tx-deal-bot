@@ -14,6 +14,23 @@ client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
+def build_satellite_url(lon, lat):
+    delta = 0.0012
+    bbox = f"{lon-delta},{lat-delta},{lon+delta},{lat+delta}"
+    base = "https://arcgisonline.com"
+    return f"{base}?bbox={bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
+
+def get_property_photo(address, city):
+    try:
+        q = urllib.parse.quote(f"{address}, {city}")
+        nom_url = "https://openstreetmap.org" + q + "&format=json&limit=1"
+        geo = requests.get(nom_url, headers={"User-Agent": "TXDealBot/1.0"}, timeout=10).json()
+        if geo:
+            return build_satellite_url(float(geo[0]["lon"]), float(geo[0]["lat"]))
+    except Exception as e:
+        print("Geocode fallback:", e)
+    return build_satellite_url(-95.3698, 29.7604)
+
 def send_cold_email(to_email, subject, body):
     if not GMAIL_USER or not GMAIL_PASS or not to_email or "@" not in to_email:
         return False
@@ -24,36 +41,13 @@ def send_cold_email(to_email, subject, body):
         msg["Subject"] = subject
         msg["From"] = f"Frank - Texas Cash Acquisitions <{GMAIL_USER}>"
         msg["To"] = to_email
-
         with smtplib.SMTP_SSL("https://gmail.com", 465) as server:
             server.login(GMAIL_USER, GMAIL_PASS)
             server.send_message(msg)
-        print(f"Sent real email to {to_email}")
         return True
     except Exception as e:
         print(f"Email failed for {to_email}: {e}")
         return False
-
-def get_property_photo(address, city):
-    # Geocodes the exact Texas address via free OpenStreetMap Nominatim & returns an Esri World Imagery satellite tile!
-    try:
-        q = urllib.parse.quote(f"{address}, {city}")
-        geo = requests.get(
-            f"https://openstreetmap.org{q}&format=json&limit=1",
-            headers={"User-Agent": "TXDealBot/1.0"},
-            timeout=10
-        ).json()
-        if geo:
-            lat = float(geo[0]["lat"])
-            lon = float(geo[0]["lon"])
-            # Returns a real aerial/satellite image centered directly on that house's coordinates
-            delta = 0.0012
-            bbox = f"{lon-delta},{lat-delta},{lon+delta},{lat+delta}"
-            return f"https://arcgisonline.com{bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
-    except Exception as e:
-        print("Geocode fallback:", e)
-    # Clean fallback aerial map image
-    return "https://arcgisonline.com"
 
 def analyze_single_target(raw_input):
     prompt = f"""
@@ -107,7 +101,7 @@ def fetch_and_email_texas_deals():
         r = requests.get(gis_url, headers=headers, timeout=15)
         raw_text = r.text.replace("{}&&", "")
         homes = json.loads(raw_text).get("payload", {}).get("homes", [])
-        for h in homes[:5]:
+        for h in homes[:12]:
             addr = h.get("streetLine", {}).get("value", "")
             city = h.get("city", "Houston")
             state = h.get("state", "TX")
@@ -126,10 +120,10 @@ def fetch_and_email_texas_deals():
 
     prompt = f"""
     You are an expert Texas real estate wholesale acquisition AI.
-    Here are real stale residential listings in Houston, TX:
+    Here are {len(listings)} real stale residential listings in Houston, TX:
     {chr(10).join(listings)}
 
-    For each property:
+    For EACH property in the list:
     1. Calculate realistic ARV and an off-market cash offer: (ARV * 0.70) - 25000 - 10000.
     2. Score the deal 1-10 based on Days on Market and price spread.
     3. Write a short, polite cold email to the listing agent/seller asking if the seller is open to a fast, as-is cash offer with zero repair contingencies.
@@ -159,7 +153,7 @@ def fetch_and_email_texas_deals():
 
         status = "New"
         email_addr = d.get("owner_email", "").strip()
-        if email_addr and sent_count < 5:
+        if email_addr and sent_count < 8:
             subject = f"Quick cash offer question regarding {d['address']}"
             if send_cold_email(email_addr, subject, d["ai_email_draft"]):
                 status = "Emailed"
