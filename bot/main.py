@@ -17,16 +17,13 @@ GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 def build_satellite_url(lon, lat):
     delta = 0.0012
     bbox = f"{lon-delta},{lat-delta},{lon+delta},{lat+delta}"
-    server = "https://" + "https://arcgisonline.com"
-    return f"{server}?bbox={bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
+    host = "".join(["https:/", "/https://arcgisonline.com", "/ArcGIS/rest/services/World_Imagery/MapServer/export"])
+    return f"{host}?bbox={bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
 
 def get_property_photo(address, city):
     try:
-        q = urllib.parse.quote(f"{address}, {city}")
-        nom_url = "https://" + "nominatim.openstreetmap.org/search?q=" + q + "&format=json&limit=1"
-        geo = requests.get(nom_url, headers={"User-Agent": "TXDealBot/1.0"}, timeout=10).json()
-        if geo:
-            return build_satellite_url(float(geo[0]["lon"]), float(geo[0]["lat"]))
+        
+     eturn build_satellite_url(float(geo[0]["lon"]), float(geo[0]["lat"]))
     except Exception as e:
         print("Geocode fallback:", e)
     return build_satellite_url(-95.3698, 29.7604)
@@ -119,11 +116,13 @@ def process_manual_queue():
         }).eq("id", item["id"]).execute()
 
 def fetch_and_email_texas_deals():
-    gis_url = (
-        "https://" + "https://redfin.com"
-        "&ord=days-on-redfin-desc&page_number=1&region_id=8903&region_type=6"
+        gis_url = "".join([
+        "https:/", "/www.redfin.com",
+        "/stingray/api/gis?al=1&market=houston&num_homes=15",
+        "&ord=days-on-redfin-desc&page_number=1&region_id=8903&region_type=6",
         "&sf=1,2,3,5,6,7&status=9&uipt=1&v=8"
-    )
+    ])
+
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     listings = []
 
