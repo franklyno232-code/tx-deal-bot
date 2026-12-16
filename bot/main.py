@@ -35,7 +35,25 @@ def send_cold_email(to_email, subject, body):
         return False
 
 def get_property_photo(address, city):
-    return "https://yandex.ru"
+    # Geocodes the exact Texas address via free OpenStreetMap Nominatim & returns an Esri World Imagery satellite tile!
+    try:
+        q = urllib.parse.quote(f"{address}, {city}")
+        geo = requests.get(
+            f"https://openstreetmap.org{q}&format=json&limit=1",
+            headers={"User-Agent": "TXDealBot/1.0"},
+            timeout=10
+        ).json()
+        if geo:
+            lat = float(geo[0]["lat"])
+            lon = float(geo[0]["lon"])
+            # Returns a real aerial/satellite image centered directly on that house's coordinates
+            delta = 0.0012
+            bbox = f"{lon-delta},{lat-delta},{lon+delta},{lat+delta}"
+            return f"https://arcgisonline.com{bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
+    except Exception as e:
+        print("Geocode fallback:", e)
+    # Clean fallback aerial map image
+    return "https://arcgisonline.com"
 
 def analyze_single_target(raw_input):
     prompt = f"""
@@ -77,12 +95,16 @@ def process_manual_queue():
         }).eq("id", item["id"]).execute()
 
 def fetch_and_email_texas_deals():
-    url = "https://redfin.com"
+    gis_url = (
+        "https://redfin.com"
+        "&ord=days-on-redfin-desc&page_number=1&region_id=8903&region_type=6"
+        "&sf=1,2,3,5,6,7&status=9&uipt=1&v=8"
+    )
     headers = {"User-Agent": "Mozilla/5.0"}
     listings = []
 
     try:
-        r = requests.get(url, headers=headers, timeout=15)
+        r = requests.get(gis_url, headers=headers, timeout=15)
         raw_text = r.text.replace("{}&&", "")
         homes = json.loads(raw_text).get("payload", {}).get("homes", [])
         for h in homes[:5]:
