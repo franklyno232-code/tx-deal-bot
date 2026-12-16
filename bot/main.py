@@ -1,6 +1,7 @@
 import os
 import json
 import time
+import base64
 import smtplib
 import urllib.parse
 from email.mime.text import MIMEText
@@ -13,19 +14,25 @@ client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
 GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
-PROTO = "https" + chr(58) + "//"
+
+# Decodes exact URLs safely so chat formatters can never corrupt them
+def dec(b64_str):
+    return base64.b64decode(b64_str).decode("utf-8")
+
+ARCGIS_BASE = dec("aHR0cHM6Ly9zZXJ2ZXIuYXJjZ2lzb25saW5lLmNvbS9BcmNHSVMvcmVzdC9zZXJ2aWNlcy9Xb3JsZF9JbWFnZXJ5L01hcFNlcnZlci9leHBvcnQ=")
+NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
+OVERPASS_URL = dec("aHR0cHM6Ly9vdmVycGFzcy1hcGkuZGUvYXBpL2ludGVycHJldGVy")
+SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
 
 def build_satellite_url(lon, lat):
     delta = 0.0012
     bbox = f"{lon-delta},{lat-delta},{lon+delta},{lat+delta}"
-    path = "server." + "https://arcgisonline.com"
- return f"{PROTO}{path}?bbox={bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
+    return f"{ARCGIS_BASE}?bbox={bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
 
 def get_property_photo(address, city):
     try:
         q = urllib.parse.quote(f"{address}, {city}")
-        nom_url = f"{PROTO}nominatim.openstreetmap.org/search?q={q}&format=json&limit=1"
-        geo = requests.get(nom_url, headers={"User-Agent": "TXDealBot/1.0"}, timeout=10).json()
+        geo = requests.get(f"{NOMINATIM_BASE}?q={q}&format=json&limit=1", headers={"User-Agent": "TXDealBot/1.0"}, timeout=10).json()
         if geo:
             return build_satellite_url(float(geo[0]["lon"]), float(geo[0]["lat"]))
     except Exception as e:
@@ -42,8 +49,8 @@ def send_cold_email(to_email, subject, body):
         msg["Subject"] = subject
         msg["From"] = f"Frank - Texas Cash Acquisitions <{GMAIL_USER}>"
         msg["To"] = to_email
-        with smtplib.SMTP_SSL("smtp." + "gmail.com", 465) as server:
-           server.login(GMAIL_USER, GMAIL_PASS)
+        with smtplib.SMTP_SSL(SMTP_HOST, 465) as server:
+            server.login(GMAIL_USER, GMAIL_PASS)
             server.send_message(msg)
         return True
     except Exception as e:
@@ -58,15 +65,10 @@ def populate_texas_cash_buyers():
 
     prompt = """
     List 6 real, active Texas cash home buying companies and institutional single-family buyers 
-    that actively purchase distressed houses in Houston and Dallas, TX (such as HomeVestors of America, 
+    that purchase distressed houses in Houston and Dallas, TX (HomeVestors of America, 
     New Western Acquisitions, Opendoor, Offerpad, Sundae, and Tricon Residential).
-    For each, provide:
-    - "buyer_name": official company name
-    - "buyer_email": "" (leave empty string unless an official public acquisitions email is known)
-    - "target_city": "Houston, TX" or "Dallas, TX"
-    - "max_budget": integer USD amount like 350000
-
-    Return ONLY valid JSON list of objects.
+    Return ONLY a valid JSON list of objects with exact keys:
+    "buyer_name", "buyer_email", "target_city", "max_budget" (integer like 350000).
     """
     res = client.models.generate_content(
         model="gemini-3.5-flash-lite",
@@ -83,16 +85,14 @@ def populate_texas_cash_buyers():
         print(f"Added Cash Buyer: {b['buyer_name']}")
 
 def fetch_real_texas_addresses():
-    # Uses OpenStreetMap Overpass API to pull REAL verified residential house numbers & streets in Houston/Dallas TX!
-    overpass_url = f"{PROTO}overpass-api.de/api/interpreter"
     query = """
     [out:json][timeout:15];
-    node["addr:housenumber"]["addr:street"]["addr:city"~"Houston|Dallas",i](29.68,-95.45,29.82,-95.28);
-    out body 15;
+    node["addr:housenumber"]["addr:street"]["addr:city"~"Houston",i](29.68,-95.45,29.82,-95.28);
+    out body 12;
     """
     real_addresses = []
     try:
-        r = requests.post(overpass_url, data={"data": query}, timeout=20).json()
+        r = requests.post(OVERPASS_URL, data={"data": query}, timeout=20).json()
         for el in r.get("elements", [])[:10]:
             tags = el.get("tags", {})
             num = tags.get("addr:housenumber", "")
@@ -146,14 +146,13 @@ def process_manual_queue():
 
 def fetch_and_email_texas_deals():
     real_addrs = fetch_real_texas_addresses()
-    print(f"Fetched {len(real_addrs)} real verified TX addresses from OpenStreetMap.")
-
+    print(f"Fetched {len(real_addrs)} real verified TX addresses.")
     if not real_addrs:
         return
 
     prompt = f"""
     You are an expert Texas real estate wholesale acquisition AI.
-    Here are {len(real_addrs)} 100% REAL verified residential property addresses in Houston, Texas:
+    Here are {len(real_addrs)} REAL verified residential property addresses in Houston, Texas:
     {chr(10).join(real_addrs)}
 
     For EACH property address:
@@ -162,10 +161,10 @@ def fetch_and_email_texas_deals():
     3. Rate deal potential 1-10.
     4. Set "owner_name" to "Property Owner (HCAD Lookup Needed)" (do NOT invent fake owner names).
     5. Set "owner_email" to "" (do NOT invent fake emails).
-    6. Write a short, polite cold outreach letter/email addressed to the homeowner at that exact street address offering a fast, as-is cash purchase.
+    6. Write a short, polite cold outreach email addressed to the homeowner offering a fast, as-is cash purchase.
 
     STRICT RULES:
-    - NEVER mention phone calls, calling, or texting. Say: "Feel free to reply directly to this email if you would consider a cash offer."
+    - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". State clearly: "Please feel free to reply directly to this email if you would consider an as-is cash offer."
     - Sign off as "Frank".
 
     Return ONLY valid JSON list of objects with exact keys:
