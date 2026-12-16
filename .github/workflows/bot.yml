@@ -20,9 +20,11 @@ jobs:
       - name: Install libraries
         run: pip install -r bot/requirements.txt
 
-      - name: Run AI Deal Analyzer
+      - name: Run AI Deal Analyzer & Email Sender
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
         run: python bot/main.py
