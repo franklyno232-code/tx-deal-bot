@@ -18,8 +18,8 @@ PROTO = "https" + chr(58) + "//"
 def build_satellite_url(lon, lat):
     delta = 0.0012
     bbox = f"{lon-delta},{lat-delta},{lon+delta},{lat+delta}"
-    path = "https://arcgisonline.com"
-    return f"{PROTO}{path}?bbox={bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
+    path = "server." + "https://arcgisonline.com"
+ return f"{PROTO}{path}?bbox={bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
 
 def get_property_photo(address, city):
     try:
@@ -42,8 +42,8 @@ def send_cold_email(to_email, subject, body):
         msg["Subject"] = subject
         msg["From"] = f"Frank - Texas Cash Acquisitions <{GMAIL_USER}>"
         msg["To"] = to_email
-        with smtplib.SMTP_SSL("https://gmail.com", 465) as server:
-            server.login(GMAIL_USER, GMAIL_PASS)
+        with smtplib.SMTP_SSL("smtp." + "gmail.com", 465) as server:
+           server.login(GMAIL_USER, GMAIL_PASS)
             server.send_message(msg)
         return True
     except Exception as e:
