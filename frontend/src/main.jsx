@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 
 const supabase = createClient(
-  'https://supabase.co',
+  'https://ukwwbqmtmyfrstxvznlo.supabase.co',
   'sb_publishable_nAllZGO21inhIqkCCdKCtA_do7MJNin'
 );
 
