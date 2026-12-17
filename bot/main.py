@@ -377,10 +377,7 @@ def fetch_and_email_texas_deals():
         )
 
 if __name__ == "__main__":
-  populate_texas_cash_buyers()
+    populate_texas_cash_buyers()
     process_manual_queue()
     fetch_and_email_texas_deals()
     process_outbound_queue()
-
-          
-
