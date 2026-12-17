@@ -4,6 +4,8 @@ import { createClient } from '@supabase/supabase-js';
 
 const SUPABASE_URL = atob('aHR0cHM6Ly91a3d3YnFtdG15ZnJzdHh2em5sby5zdXBhYmFzZS5jbw==');
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVrd3dicW10bXlmcnN0eHZ6bmxvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczOTU3NTUsImV4cCI6MjExMjk3MTc1NX0.9C96extpA59i5jXAql8vRcHTUHVU8u38N1VYhS7Bszw';
+const GMAPS_BASE = atob('aHR0cHM6Ly93d3cuZ29vZ2xlLmNvbS9tYXBzL3NlYXJjaC8/YXBpPTEmcXVlcnk9');
+
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 function App() {
@@ -75,12 +77,29 @@ function App() {
     alert('Saved! Bot will automatically email ' + targetEmail + ' and log it in Activity.');
   }
 
+  async function updateDealStage(lead, newStage) {
+    await supabase.from('leads').update({ status: newStage }).eq('id', lead.id);
+    await supabase.from('activity_logs').insert({
+      event_type: newStage.toUpperCase(),
+      title: lead.address + ' -> ' + newStage,
+      details: 'Offer: $' + (lead.offer_price || 'TBD') + ' | Assignment Fee: $10,000'
+    });
+    await loadAllData();
+  }
+
+  function openGoogleMaps(lead) {
+    const q = encodeURIComponent(lead.address + ', ' + lead.city);
+    window.open(GMAPS_BASE + q, '_blank');
+  }
+
   function generateContract(lead) {
     const buyerPrice = (Number(lead.offer_price) || 100000) + 10000;
+    const mapsLink = GMAPS_BASE + encodeURIComponent(lead.address + ', ' + lead.city);
     const contractText = [
       'TEXAS REAL ESTATE WHOLESALE ASSIGNMENT CONTRACT',
       '--------------------------------------------------',
       'Property Address: ' + lead.address + ', ' + lead.city,
+      'Google Maps Pin: ' + mapsLink,
       'Seller Name: ' + (lead.owner_name || 'Property Owner'),
       'Assignor (Wholesaler): Frank',
       'Original Purchase Price: $' + (lead.offer_price || 'TBD'),
@@ -91,7 +110,8 @@ function App() {
       '--------------------------------------------------'
     ].join('\n');
     navigator.clipboard.writeText(contractText);
-    alert('Texas Assignment Contract copied to clipboard!');
+    updateDealStage(lead, 'Contract Generated');
+    alert('Contract + Google Maps Pin copied! Stage updated to Contract Generated.');
   }
 
   if (!session) {
@@ -110,7 +130,6 @@ function App() {
       </div>
     );
   }
-
   return (
     <div style={{ maxWidth:'900px', margin:'0 auto', padding:'16px' }}>
       <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'16px' }}>
@@ -147,38 +166,61 @@ function App() {
             {leads.map(lead => (
               <div key={lead.id} style={{ background:'#1e293b', borderRadius:'12px', overflow:'hidden', borderLeft:'4px solid #10b981' }}>
                 {lead.image_url && (
-                  <img src={lead.image_url} alt={lead.address} onError={(e) => { e.target.style.display = 'none'; }}
-                    style={{ width:'100%', height:'165px', objectFit:'cover' }} />
+                  <div onClick={() => openGoogleMaps(lead)} style={{ position:'relative', cursor:'pointer' }}>
+                    <img src={lead.image_url} alt={lead.address} onError={(e) => { e.target.style.display = 'none'; }}
+                      style={{ width:'100%', height:'165px', objectFit:'cover', display:'block' }} />
+                    <span style={{ position:'absolute', bottom:'8px', right:'8px', background:'rgba(15,23,42,0.85)', color:'#38bdf8', padding:'4px 10px', borderRadius:'6px', fontSize:'12px', fontWeight:'bold' }}>
+                      📍 Tap for Exact Google Maps Pin
+                    </span>
+                  </div>
                 )}
                 <div style={{ padding:'16px' }}>
-                  <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'8px' }}>
+                  <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:'8px', flexWrap:'wrap' }}>
                     <strong>{lead.address} ({lead.city})</strong>
                     <span style={{ background:'#065f46', padding:'3px 10px', borderRadius:'999px', fontSize:'12px' }}>
                       Score: {lead.deal_score || 7}/10 • {lead.status}
                     </span>
                   </div>
-                  <p style={{ margin:'8px 0', color:'#94a3b8', fontSize:'14px' }}>
-                    {lead.owner_name || 'Pending'} {lead.owner_email ? '(' + lead.owner_email + ')' : ''} | ARV: <strong>${lead.estimated_arv || '—'}</strong> | Offer: <strong style={{color:'#34d399'}}>${lead.offer_price || '—'}</strong>
+
+                  <div style={{ margin:'8px 0', fontSize:'13px' }}>
+                    {lead.owner_email ? (
+                      <span style={{ color:'#34d399', fontWeight:'bold' }}>✅ Email Ready: {lead.owner_email}</span>
+                    ) : (
+                      <span style={{ color:'#fbbf24' }}>⚠️ No Email Yet — Tap "Set Email" to add</span>
+                    )}
+                  </div>
+
+                  <p style={{ margin:'6px 0 10px', color:'#94a3b8', fontSize:'14px' }}>
+                    ARV: <strong>${lead.estimated_arv || '—'}</strong> | Offer: <strong style={{color:'#34d399'}}>${lead.offer_price || '—'}</strong>
                   </p>
+
+                  <div style={{ display:'flex', gap:'6px', flexWrap:'wrap', marginBottom:'10px' }}>
+                    {['Negotiating', 'Under Contract', 'Buyer Locked'].map(stage => (
+                      <button key={stage} onClick={() => updateDealStage(lead, stage)}
+                        style={{ padding:'5px 9px', background: lead.status === stage ? '#f59e0b' : '#334155', color:'#fff', border:'none', borderRadius:'6px', fontSize:'11px', fontWeight:'bold' }}>
+                        {stage}
+                      </button>
+                    ))}
+                  </div>
+
                   {lead.ai_email_draft && (
                     <pre style={{ whiteSpace:'pre-wrap', background:'#0f172a', padding:'10px', borderRadius:'8px', fontSize:'13px', color:'#cbd5e1', marginBottom:'10px' }}>
                       {lead.ai_email_draft}
                     </pre>
                   )}
+
                   <div style={{ display:'flex', gap:'8px', flexWrap:'wrap' }}>
                     <button onClick={() => queueOwnerEmail(lead)}
                       style={{ padding:'8px 12px', background:'#0284c7', color:'#fff', border:'none', borderRadius:'6px', fontSize:'13px', fontWeight:'bold' }}>
                       Set Email & Auto-Send
                     </button>
-                    {lead.ai_email_draft && (
-                      <button onClick={() => { navigator.clipboard.writeText(lead.ai_email_draft); alert('Email copied!'); }}
-                        style={{ padding:'8px 12px', background:'#10b981', color:'#fff', border:'none', borderRadius:'6px', fontSize:'13px', fontWeight:'bold' }}>
-                        Copy Pitch
-                      </button>
-                    )}
+                    <button onClick={() => openGoogleMaps(lead)}
+                      style={{ padding:'8px 12px', background:'#475569', color:'#fff', border:'none', borderRadius:'6px', fontSize:'13px', fontWeight:'bold' }}>
+                      Google Maps
+                    </button>
                     <button onClick={() => generateContract(lead)}
                       style={{ padding:'8px 12px', background:'#8b5cf6', color:'#fff', border:'none', borderRadius:'6px', fontSize:'13px', fontWeight:'bold' }}>
-                                        1-Click Contract ($10k)
+                      1-Click Contract ($10k)
                     </button>
                   </div>
                 </div>
