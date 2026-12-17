@@ -5,6 +5,7 @@ import random
 import base64
 import smtplib
 import urllib.parse
+import xml.etree.ElementTree as ET
 from email.mime.text import MIMEText
 import requests
 from supabase import create_client
@@ -22,6 +23,8 @@ def dec(b64_str):
 ARCGIS_BASE = dec("aHR0cHM6Ly9zZXJ2ZXIuYXJjZ2lzb25saW5lLmNvbS9BcmNHSVMvcmVzdC9zZXJ2aWNlcy9Xb3JsZF9JbWFnZXJ5L01hcFNlcnZlci9leHBvcnQ=")
 NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
 OVERPASS_URL = dec("aHR0cHM6Ly9vdmVycGFzcy1hcGkuZGUvYXBpL2ludGVycHJldGVy")
+CL_HOUSTON_RSS = dec("aHR0cHM6Ly9ob3VzdG9uLmNyYWlnc2xpc3Qub3JnL3NlYXJjaC9yZW8/Zm9ybWF0PXJzcw==")
+CL_DALLAS_RSS = dec("aHR0cHM6Ly9kYWxsYXMuY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3JtYXQ9cnNz")
 SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
 
 def log_activity(event_type, title, details=""):
@@ -35,7 +38,6 @@ def log_activity(event_type, title, details=""):
         print("Log error:", e)
 
 def build_satellite_url(lon, lat):
-    # Tighter zoom (0.00045) focuses directly on the individual house roof & driveway
     delta = 0.00045
     bbox = f"{lon-delta},{lat-delta},{lon+delta},{lat+delta}"
     return f"{ARCGIS_BASE}?bbox={bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
@@ -71,14 +73,14 @@ def send_cold_email(to_email, subject, body):
 def populate_texas_cash_buyers():
     existing = supabase.table("cash_buyers").select("buyer_name").execute().data
     existing_names = {b["buyer_name"] for b in existing}
-    if len(existing_names) >= 40:
+    if len(existing_names) >= 60:
         return
 
-    city_focus = random.choice(["Houston, TX", "Dallas, TX", "San Antonio, TX", "Austin, TX"])
+    city_focus = random.choice(["Houston, TX", "Dallas, TX", "San Antonio, TX", "Austin, TX", "Fort Worth, TX"])
     prompt = f"""
-    List 5 real, active cash home buying companies, real estate investment groups, or institutional SFR buyers 
+    List 10 real, active cash home buying companies, local house flippers, or institutional SFR buyers 
     that actively purchase distressed residential houses in {city_focus}.
-    Avoid repeating these already-saved companies: {list(existing_names)[:15]}.
+    Avoid repeating these already-saved companies: {list(existing_names)[:25]}.
     Return ONLY a valid JSON list of objects with exact keys:
     "buyer_name", "buyer_email" (public acquisitions email or ""), "target_city", "max_budget" (integer like 350000).
     """
@@ -99,26 +101,39 @@ def populate_texas_cash_buyers():
         }).execute()
         added += 1
     if added > 0:
-        log_activity("NEW_BUYER", f"Added {added} Texas Cash Buyers ({city_focus})", "Ready to receive wholesale deal sheets.")
+        log_activity("NEW_BUYER", f"Added {added} Texas Cash Buyers ({city_focus})", f"Total buyers now: {len(existing_names) + added}")
+def fetch_craigslist_fsbo():
+    feed_url = random.choice([CL_HOUSTON_RSS, CL_DALLAS_RSS])
+    city_label = "Houston, TX" if "houston" in feed_url else "Dallas, TX"
+    fsbo_items = []
+    try:
+        r = requests.get(feed_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        root = ET.fromstring(r.text)
+        for item in root.findall(".//{http://purl.org}item")[:8]:
+            title = item.findtext("{http://purl.org}title", "")
+            link = item.findtext("{http://purl.org}link", "")
+            desc = item.findtext("{http://purl.org}description", "")[:300]
+            if title and link:
+                fsbo_items.append(f"FSBO Title: {title} | Listing URL: {link} | Details: {desc}")
+    except Exception as e:
+        print("Craigslist RSS fetch error:", e)
+    return fsbo_items, city_label
 
 def fetch_real_texas_addresses():
-    # Rotates across different Houston & Dallas zones each run so deals keep growing continuously
     zones = [
         ("Houston", "(29.68,-95.45,29.82,-95.28)"),
-        ("Houston", "(29.72,-95.55,29.86,-95.38)"),
-        ("Dallas", "(32.70,-96.88,32.85,-96.70)"),
-        ("San Antonio", "(29.36,-98.58,29.50,-98.40)")
+        ("Dallas", "(32.70,-96.88,32.85,-96.70)")
     ]
     city_name, bbox = random.choice(zones)
     query = f"""
     [out:json][timeout:15];
     node["addr:housenumber"]["addr:street"]{bbox};
-    out body 15;
+    out body 12;
     """
     real_addresses = []
     try:
         r = requests.post(OVERPASS_URL, data={"data": query}, timeout=20).json()
-        for el in r.get("elements", [])[:10]:
+        for el in r.get("elements", [])[:6]:
             tags = el.get("tags", {})
             num = tags.get("addr:housenumber", "")
             street = tags.get("addr:street", "")
@@ -131,7 +146,6 @@ def fetch_real_texas_addresses():
     return real_addresses
 
 def process_outbound_queue():
-    # Sends emails for any lead where you added a real owner/agent email on the dashboard!
     ready = supabase.table("leads").select("*").eq("status", "Ready to Email").execute().data
     for lead in ready:
         to_email = (lead.get("owner_email") or "").strip()
@@ -179,21 +193,31 @@ def process_manual_queue():
         log_activity("MANUAL_SCAN", f"Analyzed {data['address']}", f"ARV: ${data['estimated_arv']} | Offer: ${data['offer_price']}")
 
 def fetch_and_email_texas_deals():
+    fsbo_items, fsbo_city = fetch_craigslist_fsbo()
     real_addrs = fetch_real_texas_addresses()
-    if not real_addrs:
+
+    combined_source = ""
+    if fsbo_items:
+        combined_source += f"LIVE CRAIGSLIST FSBO LISTINGS ({fsbo_city}):\n" + "\n".join(fsbo_items) + "\n\n"
+    if real_addrs:
+        combined_source += "VERIFIED TEXAS RESIDENTIAL ADDRESSES:\n" + "\n".join(real_addrs)
+
+    if not combined_source.strip():
         return
 
     prompt = f"""
     You are an expert Texas real estate wholesale acquisition AI.
-    Here are {len(real_addrs)} REAL verified residential property addresses in Texas:
-    {chr(10).join(real_addrs)}
+    Analyze these real Texas leads (both live For-Sale-By-Owner listings and verified street addresses):
+    {combined_source}
 
-    For EACH property address:
-    1. Keep the exact real street address provided.
-    2. Estimate realistic neighborhood After-Repair Value (ARV) in USD and calculate a wholesale cash offer: (ARV * 0.70) - 25000 - 10000.
-    3. Rate deal potential 1-10.
-    4. Set "owner_name" to "Property Owner (HCAD Lookup Needed)" and "owner_email" to "".
-    5. Write a short, polite cold outreach email addressed to the homeowner offering a fast, as-is cash purchase.
+    For EACH property:
+    1. Set "address" to the street address or FSBO listing title + URL.
+    2. Set "city" to the Texas city (e.g., "{fsbo_city}").
+    3. Estimate realistic ARV in USD and calculate a wholesale cash offer: (ARV * 0.70) - 25000 - 10000.
+    4. Rate deal potential 1-10 (give 8-9 to FSBO listings with motivated keywords like fixer, as-is, must sell).
+    5. Set "owner_name" to "FSBO Seller (Open URL for Reply Email)" for Craigslist items, or "Property Owner (HCAD Lookup)" for map addresses.
+    6. Set "owner_email" to any real email if explicitly present in the details, otherwise "".
+    7. Write a short, polite cold outreach email offering a fast, as-is cash purchase.
 
     STRICT RULES:
     - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". State clearly: "Please feel free to reply directly to this email if you would consider an as-is cash offer."
@@ -215,23 +239,28 @@ def fetch_and_email_texas_deals():
         if exists:
             continue
         photo = get_property_photo(d["address"], d["city"])
+        status_label = "FSBO Active Seller" if "FSBO" in d.get("owner_name", "") else "Verified TX Address"
         supabase.table("leads").insert({
             "address": d["address"],
             "city": d["city"],
-            "owner_name": d.get("owner_name", "Property Owner (HCAD Lookup Needed)"),
-            "owner_email": "",
+            "owner_name": d.get("owner_name", "Property Owner"),
+            "owner_email": d.get("owner_email", ""),
             "estimated_arv": d["estimated_arv"],
             "offer_price": d["offer_price"],
             "deal_score": d.get("deal_score", 7),
             "ai_email_draft": d["ai_email_draft"],
             "image_url": photo,
-"status": "Verified TX Address"
-}).execute()
-added += 1
-if added > 0:
-log_activity("NEW_DEAL", f"Discovered {added} New Verified TX Properties", "Satellite imagery & ARV offers generated.")
-if name == "main":
-populate_texas_cash_buyers()
-process_manual_queue()
-process_outbound_queue()
-fetch_and_email_texas_deals()
+            "status": status_label
+        }).execute()
+        added += 1
+
+    if added > 0:
+        log_activity("NEW_DEAL", f"Added {added} Texas Leads ({len(fsbo_items)} FSBO)", "Check Deals tab to view pitches & set reply emails.")
+
+if __name__ == "__main__":
+    populate_texas_cash_buyers()
+    process_manual_queue()
+    process_outbound_queue()
+    fetch_and_email_texas_deals()
+
+
