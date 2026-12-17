@@ -60,7 +60,7 @@ function App() {
   }
 
   async function queueOwnerEmail(lead) {
-    const targetEmail = prompt('Enter Owner or Listing Agent Email for ' + lead.address + ':', lead.owner_email || '');
+    const targetEmail = prompt('Enter Owner or Craigslist/Listing Reply Email for ' + lead.address + ':', lead.owner_email || '');
     if (!targetEmail || !targetEmail.includes('@')) return;
     await supabase.from('leads').update({
       owner_email: targetEmail.trim(),
@@ -68,8 +68,8 @@ function App() {
     }).eq('id', lead.id);
     await supabase.from('activity_logs').insert({
       event_type: 'EMAIL_QUEUED',
-      title: `Queued Offer Email for ${lead.address}`,
-      details: `Recipient: ${targetEmail.trim()} — Bot will send via Gmail on next run.`
+      title: 'Queued Offer Email for ' + lead.address,
+      details: 'Recipient: ' + targetEmail.trim()
     });
     await loadAllData();
     alert('Saved! Bot will automatically email ' + targetEmail + ' and log it in Activity.');
@@ -77,17 +77,19 @@ function App() {
 
   function generateContract(lead) {
     const buyerPrice = (Number(lead.offer_price) || 100000) + 10000;
-    const contractText = `TEXAS REAL ESTATE WHOLESALE ASSIGNMENT CONTRACT\n` +
-      `--------------------------------------------------\n` +
-      `Property Address: ${lead.address}, ${lead.city}\n` +
-      `Seller Name: ${lead.owner_name || 'Property Owner'}\n` +
-      `Assignor (Wholesaler): Frank\n` +
-      `Original Purchase Price: $${lead.offer_price || 'TBD'}\n` +
-      `Assignment Fee: $10,000.00\n` +
-      `Total Cash Buyer Price: $${buyerPrice}\n` +
-      `Closing Agent: Texas Investor-Friendly Title Company (Alamo / Texas National Title)\n` +
-      `Terms: Sold AS-IS, 14-day cash close, $1,000 non-refundable earnest money deposit.\n` +
-      `--------------------------------------------------`;
+    const contractText = [
+      'TEXAS REAL ESTATE WHOLESALE ASSIGNMENT CONTRACT',
+      '--------------------------------------------------',
+      'Property Address: ' + lead.address + ', ' + lead.city,
+      'Seller Name: ' + (lead.owner_name || 'Property Owner'),
+      'Assignor (Wholesaler): Frank',
+      'Original Purchase Price: $' + (lead.offer_price || 'TBD'),
+      'Assignment Fee: $10,000.00',
+      'Total Cash Buyer Price: $' + buyerPrice,
+      'Closing Agent: Texas Investor-Friendly Title Company (Alamo / Texas National Title)',
+      'Terms: Sold AS-IS, 14-day cash close, $1,000 non-refundable earnest money deposit.',
+      '--------------------------------------------------'
+    ].join('\n');
     navigator.clipboard.writeText(contractText);
     alert('Texas Assignment Contract copied to clipboard!');
   }
@@ -119,7 +121,6 @@ function App() {
         </div>
       </div>
 
-      {/* 3 Navigation Tabs */}
       <div style={{ display:'flex', gap:'6px', marginBottom:'16px' }}>
         <button onClick={() => setTab('deals')} style={{ flex:1, padding:'10px 6px', background: tab==='deals' ? '#10b981' : '#1e293b', color:'#fff', border:'none', borderRadius:'8px', fontWeight:'bold', fontSize:'13px' }}>
           Deals ({leads.length})
@@ -133,9 +134,9 @@ function App() {
       </div>
 
       {tab === 'deals' && (
-        <>
+        <div>
           <form onSubmit={addManualLead} style={{ display:'flex', gap:'8px', marginBottom:'20px' }}>
-            <input type="text" placeholder="Paste Zillow URL or Texas address..." value={manualInput} onChange={e=>setManualInput(e.target.value)}
+            <input type="text" placeholder="Paste Zillow/Craigslist URL or Texas address..." value={manualInput} onChange={e=>setManualInput(e.target.value)}
               style={{ flex:1, padding:'12px', borderRadius:'8px', border:'none' }} />
             <button type="submit" disabled={loading} style={{ padding:'12px 16px', background:'#3b82f6', color:'#fff', border:'none', borderRadius:'8px', fontWeight:'bold' }}>
               {loading ? '...' : 'Scan'}
@@ -157,7 +158,7 @@ function App() {
                     </span>
                   </div>
                   <p style={{ margin:'8px 0', color:'#94a3b8', fontSize:'14px' }}>
-                    {lead.owner_name || 'Pending'} {lead.owner_email ? `(${lead.owner_email})` : ''} | ARV: <strong>${lead.estimated_arv || '—'}</strong> | Offer: <strong style={{color:'#34d399'}}>${lead.offer_price || '—'}</strong>
+                    {lead.owner_name || 'Pending'} {lead.owner_email ? '(' + lead.owner_email + ')' : ''} | ARV: <strong>${lead.estimated_arv || '—'}</strong> | Offer: <strong style={{color:'#34d399'}}>${lead.offer_price || '—'}</strong>
                   </p>
                   {lead.ai_email_draft && (
                     <pre style={{ whiteSpace:'pre-wrap', background:'#0f172a', padding:'10px', borderRadius:'8px', fontSize:'13px', color:'#cbd5e1', marginBottom:'10px' }}>
@@ -175,29 +176,35 @@ function App() {
                         Copy Pitch
                       </button>
                     )}
-                   <button onClick={() => generateContract(lead)}
-style={{ padding:'8px 12px', background:'#8b5cf6', color:'#fff', border:'none', borderRadius:'6px', fontSize:'13px', fontWeight:'bold' }}>
-1-Click Contract ($10k)
-
-
-
-
+                    <button onClick={() => generateContract(lead)}
+                      style={{ padding:'8px 12px', background:'#8b5cf6', color:'#fff', border:'none', borderRadius:'6px', fontSize:'13px', fontWeight:'bold' }}>
+                      1-Click Contract ($10k)
 ))}
 
-</>
+
 )}
+
+
 {tab === 'buyers' && (
 <div style={{ display:'grid', gap:'12px' }}>
 {buyers.map(b => (
 <div key={b.id} style={{ background:'#1e293b', padding:'16px', borderRadius:'10px', borderLeft:'4px solid #3b82f6' }}>
 {b.buyer_name}
+
+
+
 Market: {b.target_city} | Max Budget: <strong style={{color:'#60a5fa'}}>${b.max_budget}
 ))}
 
 )}
+
+
 {tab === 'activity' && (
 <div style={{ display:'grid', gap:'10px' }}>
 {logs.length === 0 ? (
+
+
+
 No activity logs yet. Run the bot or queue an email to see live updates here!
 ) : logs.map(item => (
 <div key={item.id} style={{ background:'#1e293b', padding:'14px', borderRadius:'10px', borderLeft:'4px solid #f59e0b' }}>
@@ -214,5 +221,12 @@ No activity logs yet. Run the bot or queue an email to see live updates here!
 
 );
 }
+
+
 ReactDOM.createRoot(document.getElementById('root')).render();
- 
+
+
+
+
+
+                      
