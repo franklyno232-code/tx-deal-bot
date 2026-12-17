@@ -1,29 +1,30 @@
-name: Deploy React Dashboard
+name: Run Texas AI Deal Bot
 
 on:
-  push:
-    branches: [ main ]
+  schedule:
+    - cron: '0 */6 * * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
 jobs:
-  build-and-deploy:
+  run-bot:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          node-version: '20'
-      - run: npm cache clean --force && npm install --legacy-peer-deps
-        working-directory: frontend
-      - run: npm run build
-        working-directory: frontend
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: frontend/dist
-      - run: sleep 10
-      - uses: actions/deploy-pages@v4
+          python-version: '3.11'
+
+      - name: Install libraries
+        run: pip install -r bot/requirements.txt
+
+      - name: Run AI Deal Analyzer & Email Sender
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: python bot/main.py
