@@ -178,55 +178,47 @@ function App() {
                     )}
                     <button onClick={() => generateContract(lead)}
                       style={{ padding:'8px 12px', background:'#8b5cf6', color:'#fff', border:'none', borderRadius:'6px', fontSize:'13px', fontWeight:'bold' }}>
-                      1-Click Contract ($10k)
-))}
+                                        1-Click Contract ($10k)
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
+      {tab === 'buyers' && (
+        <div style={{ display:'grid', gap:'12px' }}>
+          {buyers.map(b => (
+            <div key={b.id} style={{ background:'#1e293b', padding:'16px', borderRadius:'10px', borderLeft:'4px solid #3b82f6' }}>
+              <strong>{b.buyer_name}</strong>
+              <p style={{ margin:'6px 0 0', color:'#94a3b8', fontSize:'14px' }}>
+                Market: {b.target_city} | Max Budget: <strong style={{color:'#60a5fa'}}>${b.max_budget}</strong>
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
 
-)}
-
-
-{tab === 'buyers' && (
-<div style={{ display:'grid', gap:'12px' }}>
-{buyers.map(b => (
-<div key={b.id} style={{ background:'#1e293b', padding:'16px', borderRadius:'10px', borderLeft:'4px solid #3b82f6' }}>
-{b.buyer_name}
-
-
-
-Market: {b.target_city} | Max Budget: <strong style={{color:'#60a5fa'}}>${b.max_budget}
-))}
-
-)}
-
-
-{tab === 'activity' && (
-<div style={{ display:'grid', gap:'10px' }}>
-{logs.length === 0 ? (
-
-
-
-No activity logs yet. Run the bot or queue an email to see live updates here!
-) : logs.map(item => (
-<div key={item.id} style={{ background:'#1e293b', padding:'14px', borderRadius:'10px', borderLeft:'4px solid #f59e0b' }}>
-<div style={{ display:'flex', justifyContent:'space-between', fontSize:'12px', color:'#fbbf24', marginBottom:'4px' }}>
-{item.event_type}
-{new Date(item.created_at).toLocaleString()}
-
-<strong style={{ display:'block', marginBottom:'4px' }}>{item.title}
-<span style={{ color:'#94a3b8', fontSize:'13px' }}>{item.details}
-
-))}
-
-)}
-
-);
+      {tab === 'activity' && (
+        <div style={{ display:'grid', gap:'10px' }}>
+          {logs.length === 0 ? (
+            <p style={{ color:'#94a3b8' }}>No activity logs yet. Run the bot or queue an email to see live updates here!</p>
+          ) : logs.map(item => (
+            <div key={item.id} style={{ background:'#1e293b', padding:'14px', borderRadius:'10px', borderLeft:'4px solid #f59e0b' }}>
+              <div style={{ display:'flex', justifyContent:'space-between', fontSize:'12px', color:'#fbbf24', marginBottom:'4px' }}>
+                <strong>{item.event_type}</strong>
+                <span>{new Date(item.created_at).toLocaleString()}</span>
+              </div>
+              <strong style={{ display:'block', marginBottom:'4px' }}>{item.title}</strong>
+              <span style={{ color:'#94a3b8', fontSize:'13px' }}>{item.details}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
-
-ReactDOM.createRoot(document.getElementById('root')).render();
-
-
-
-
-
-                      
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
