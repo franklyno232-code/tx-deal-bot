@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import ReactDOM from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = 'https://'ukwwbqmtmyfrstxvznlo.supabase.co';
+const SUPABASE_URL = atob('aHR0cHM6Ly91a3d3YnFtdG15ZnJzdHh2em5sby5zdXBhYmFzZS5jbw==');
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVrd3dicW10bXlmcnN0eHZ6bmxvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczOTU3NTUsImV4cCI6MjExMjk3MTc1NX0.9C96extpA59i5jXAql8vRcHTUHVU8u38N1VYhS7Bszw';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
