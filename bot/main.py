@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import time
 import random
@@ -28,7 +29,7 @@ CL_DALLAS_RSS = dec("aHR0cHM6Ly9kYWxsYXMuY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3J
 SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
 
 def ask_gemini(prompt):
-    models_to_try = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+    models_to_try = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
     for attempt in range(3):
         for model_name in models_to_try:
             try:
@@ -52,6 +53,19 @@ def log_activity(event_type, title, details=""):
         }).execute()
     except Exception as e:
         print("Log error:", e)
+
+def extract_valid_emails(text):
+    """Extracts real homeowner email addresses while filtering out system/relay placeholders."""
+    if not text:
+        return []
+    raw_emails = re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
+    blocked_domains = ["craigslist.org", "example.com", "test.com", "sentry.io", "domain.com"]
+    valid = []
+    for email in raw_emails:
+        clean = email.strip().lower()
+        if not any(bad in clean for bad in blocked_domains) and clean not in valid:
+            valid.append(clean)
+    return valid
 
 def build_satellite_url(lon, lat):
     delta = 0.00045
@@ -97,8 +111,17 @@ def populate_texas_cash_buyers():
     List 10 real, active cash home buying companies, local house flippers, or institutional SFR buyers 
     that actively purchase distressed residential houses in {city_focus}.
     Avoid repeating these already-saved companies: {list(existing_names)[:25]}.
+    
+    Evaluate each buyer's market reputation based on public track record, BBB/Google presence, and closing reliability.
     Return ONLY a valid JSON list of objects with exact keys:
-    "buyer_name", "buyer_email" (public acquisitions email or ""), "target_city", "max_budget" (integer like 350000).
+    - "buyer_name": string
+    - "buyer_email": public acquisitions email or ""
+    - "target_city": string
+    - "max_budget": integer (e.g., 350000)
+    - "reputation_score": integer from 1 to 10 (10 = established institutional buyer with verified fast closings)
+    - "reputation_tier": string ("Verified Institutional", "Established Local Flipper", or "Emerging Buyer")
+    - "closing_speed": string (e.g., "7-10 Days", "14 Days")
+    - "buyer_details": short 1-sentence summary of their buying criteria, property types, and track record
     """
     added = 0
     for b in ask_gemini(prompt):
@@ -108,11 +131,16 @@ def populate_texas_cash_buyers():
             "buyer_name": b["buyer_name"],
             "buyer_email": b.get("buyer_email", ""),
             "target_city": b["target_city"],
-            "max_budget": b["max_budget"]
+            "max_budget": b["max_budget"],
+            "reputation_score": b.get("reputation_score", 7),
+            "reputation_tier": b.get("reputation_tier", "Established Local Flipper"),
+            "closing_speed": b.get("closing_speed", "10-14 Days"),
+            "buyer_details": b.get("buyer_details", "Purchases distressed single-family homes as-is.")
         }).execute()
         added += 1
     if added > 0:
-        log_activity("NEW_BUYER", f"Added {added} Texas Cash Buyers ({city_focus})", f"Total buyers now: {len(existing_names) + added}")
+        log_activity("NEW_BUYER", f"Added {added} Rated Cash Buyers ({city_focus})", f"Total buyers now: {len(existing_names) + added}")
+
 def fetch_craigslist_fsbo():
     feed_url = random.choice([CL_HOUSTON_RSS, CL_DALLAS_RSS])
     city_label = "Houston, TX" if "houston" in feed_url else "Dallas, TX"
@@ -120,12 +148,19 @@ def fetch_craigslist_fsbo():
     try:
         r = requests.get(feed_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
         root = ET.fromstring(r.text)
-        for item in root.findall(".//{http://purl.org}item")[:8]:
+        for item in root.findall(".//{http://purl.org}item")[:10]:
             title = item.findtext("{http://purl.org}title", "")
             link = item.findtext("{http://purl.org}link", "")
-            desc = item.findtext("{http://purl.org}description", "")[:300]
+            full_desc = item.findtext("{http://purl.org}description", "")
+            
+            # Extract any homeowner email present in title or full description
+            found_emails = extract_valid_emails(f"{title} {full_desc}")
+            detected_email = found_emails[0] if found_emails else ""
+            
             if title and link:
-                fsbo_items.append(f"FSBO Title: {title} | Listing URL: {link} | Details: {desc}")
+                fsbo_items.append(
+                    f"FSBO Title: {title} | Listing URL: {link} | Detected Owner Email: {detected_email} | Details: {full_desc[:800]}"
+                )
     except Exception as e:
         print("Craigslist RSS fetch error:", e)
     return fsbo_items, city_label
@@ -171,11 +206,16 @@ def process_outbound_queue():
 def process_manual_queue():
     pending = supabase.table("leads").select("*").eq("status", "Pending AI Review").execute().data
     for item in pending:
+        # Check if user pasted raw text containing an email alongside the address
+        pre_detected = extract_valid_emails(item.get("address", ""))
+        hint_email = pre_detected[0] if pre_detected else ""
+
         prompt = f"""
-        Analyze this Texas real estate address or listing URL: "{item['address']}"
+        Analyze this Texas real estate address, listing URL, or pasted deal notes: "{item['address']}"
+        Pre-detected email (if any): "{hint_email}"
         Estimate realistic After-Repair Value (ARV) in USD, calculate a wholesale cash offer 
         using (ARV * 0.70) - 25000 repairs - 10000 assignment fee, rate deal potential 1-10, 
-        and write a polite, short cold email asking if they would consider an as-is cash offer.
+        extract the homeowner's email address if present, and write a polite, short cold email asking if they would consider an as-is cash offer.
         STRICT RULES:
         - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". All communication MUST be strictly via email reply.
         - Sign off as "Frank".
@@ -184,19 +224,30 @@ def process_manual_queue():
         """
         data = ask_gemini(prompt)
         photo = get_property_photo(data["address"], data["city"])
+        final_email = (data.get("owner_email") or hint_email).strip()
+
+        # Automatically queue for sending if a valid owner email was caught
+        next_status = "Ready to Email" if "@" in final_email else "Analyzed (Manual)"
+
         supabase.table("leads").update({
             "address": data["address"],
             "city": data["city"],
             "owner_name": data.get("owner_name", "Property Owner"),
-            "owner_email": data.get("owner_email", ""),
+            "owner_email": final_email,
             "estimated_arv": data["estimated_arv"],
             "offer_price": data["offer_price"],
             "deal_score": data.get("deal_score", 8),
             "ai_email_draft": data["ai_email_draft"],
             "image_url": photo,
-            "status": "Analyzed (Manual)"
+            "status": next_status
         }).eq("id", item["id"]).execute()
-        log_activity("MANUAL_SCAN", f"Analyzed {data['address']}", f"ARV: ${data['estimated_arv']} | Offer: ${data['offer_price']}")
+
+        log_activity(
+            "MANUAL_SCAN",
+            f"Analyzed {data['address']}",
+            f"Email: {final_email or 'None'} | Offer: ${data['offer_price']}"
+        )
+
 
 def fetch_and_email_texas_deals():
     fsbo_items, fsbo_city = fetch_craigslist_fsbo()
@@ -221,8 +272,8 @@ def fetch_and_email_texas_deals():
     2. Set "city" to the Texas city (e.g., "{fsbo_city}").
     3. Estimate realistic ARV in USD and calculate a wholesale cash offer: (ARV * 0.70) - 25000 - 10000.
     4. Rate deal potential 1-10 (give 8-9 to FSBO listings with motivated keywords like fixer, as-is, must sell).
-    5. Set "owner_name" to "FSBO Seller (Open URL for Reply Email)" for Craigslist items, or "Property Owner (HCAD Lookup)" for map addresses.
-    6. Set "owner_email" to any real email if explicitly present in the details, otherwise "".
+    5. Set "owner_name" to the seller's name if mentioned, otherwise "FSBO Seller" for Craigslist items or "Property Owner (HCAD Lookup)" for map addresses.
+    6. Set "owner_email" to the Detected Owner Email or any real email found in the listing text; otherwise "".
     7. Write a short, polite cold outreach email offering a fast, as-is cash purchase.
 
     STRICT RULES:
@@ -235,17 +286,30 @@ def fetch_and_email_texas_deals():
 
     deals = ask_gemini(prompt)
     added = 0
+    emails_caught = 0
+
     for d in deals:
         exists = supabase.table("leads").select("id").eq("address", d["address"]).execute().data
         if exists:
             continue
+
         photo = get_property_photo(d["address"], d["city"])
-        status_label = "FSBO Active Seller" if "FSBO" in d.get("owner_name", "") else "Verified TX Address"
+        caught_email = (d.get("owner_email") or "").strip()
+
+        # If an email was caught, mark it "Ready to Email" so outbound queue sends it right away
+        if "@" in caught_email:
+            status_label = "Ready to Email"
+            emails_caught += 1
+        elif "FSBO" in d.get("owner_name", ""):
+            status_label = "FSBO Active Seller"
+        else:
+            status_label = "Verified TX Address"
+
         supabase.table("leads").insert({
             "address": d["address"],
             "city": d["city"],
             "owner_name": d.get("owner_name", "Property Owner"),
-            "owner_email": d.get("owner_email", ""),
+            "owner_email": caught_email,
             "estimated_arv": d["estimated_arv"],
             "offer_price": d["offer_price"],
             "deal_score": d.get("deal_score", 7),
@@ -256,10 +320,15 @@ def fetch_and_email_texas_deals():
         added += 1
 
     if added > 0:
-        log_activity("NEW_DEAL", f"Added {added} Texas Leads ({len(fsbo_items)} FSBO)", "Check Deals tab to view pitches & set reply emails.")
+        log_activity(
+            "NEW_DEAL",
+            f"Added {added} Texas Leads ({emails_caught} with Owner Email)",
+            "Leads with emails are queued for automatic outreach."
+        )
+
 
 if __name__ == "__main__":
     populate_texas_cash_buyers()
     process_manual_queue()
-    process_outbound_queue()
     fetch_and_email_texas_deals()
+    process_outbound_queue()
