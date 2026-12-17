@@ -17,6 +17,7 @@ client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
 GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
+SKIPTRACE_API_KEY = os.environ.get("SKIPTRACE_API_KEY", "")
 
 def dec(b64_str):
     return base64.b64decode(b64_str).decode("utf-8")
@@ -55,17 +56,35 @@ def log_activity(event_type, title, details=""):
         print("Log error:", e)
 
 def extract_valid_emails(text):
-    """Extracts real homeowner email addresses while filtering out system/relay placeholders."""
     if not text:
         return []
     raw_emails = re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
-    blocked_domains = ["craigslist.org", "example.com", "test.com", "sentry.io", "domain.com"]
+    blocked_domains = ["craigslist.org", "example.com", "test.com", "sentry.io", "domain.com", "w3.org", "purl.org"]
     valid = []
     for email in raw_emails:
         clean = email.strip().lower()
         if not any(bad in clean for bad in blocked_domains) and clean not in valid:
             valid.append(clean)
     return valid
+
+def lookup_owner_email_by_address(address, city):
+    if not SKIPTRACE_API_KEY:
+        return "", ""
+    try:
+        res = requests.post(
+            "https://batchdata.com",
+            headers={"Authorization": f"Bearer {SKIPTRACE_API_KEY}", "Content-Type": "application/json"},
+            json={"requests": [{"propertyAddress": {"street": address, "city": city, "state": "TX"}}]},
+            timeout=15
+        ).json()
+        person = res.get("results", {}).get("persons", [{}])[0]
+        emails = person.get("emails", [])
+        owner_name = person.get("name", {}).get("full", "")
+        owner_email = emails[0].get("address", "") if emails else ""
+        return owner_email.strip().lower(), owner_name.strip()
+    except Exception as e:
+        print("Skip-trace lookup error:", e)
+        return "", ""
 
 def build_satellite_url(lon, lat):
     delta = 0.00045
@@ -111,7 +130,7 @@ def populate_texas_cash_buyers():
     List 10 real, active cash home buying companies, local house flippers, or institutional SFR buyers 
     that actively purchase distressed residential houses in {city_focus}.
     Avoid repeating these already-saved companies: {list(existing_names)[:25]}.
-    
+
     Evaluate each buyer's market reputation based on public track record, BBB/Google presence, and closing reliability.
     Return ONLY a valid JSON list of objects with exact keys:
     - "buyer_name": string
@@ -140,7 +159,6 @@ def populate_texas_cash_buyers():
         added += 1
     if added > 0:
         log_activity("NEW_BUYER", f"Added {added} Rated Cash Buyers ({city_focus})", f"Total buyers now: {len(existing_names) + added}")
-
 def fetch_craigslist_fsbo():
     feed_url = random.choice([CL_HOUSTON_RSS, CL_DALLAS_RSS])
     city_label = "Houston, TX" if "houston" in feed_url else "Dallas, TX"
@@ -151,15 +169,26 @@ def fetch_craigslist_fsbo():
         for item in root.findall(".//{http://purl.org}item")[:10]:
             title = item.findtext("{http://purl.org}title", "")
             link = item.findtext("{http://purl.org}link", "")
-            full_desc = item.findtext("{http://purl.org}description", "")
-            
-            # Extract any homeowner email present in title or full description
-            found_emails = extract_valid_emails(f"{title} {full_desc}")
+            rss_desc = item.findtext("{http://purl.org}description", "")
+
+            found_emails = extract_valid_emails(f"{title} {rss_desc}")
+            page_text = rss_desc
+            if not found_emails and link:
+                try:
+                    time.sleep(1.5)
+                    page_res = requests.get(link, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+                    if page_res.status_code == 200:
+                        raw_html = page_res.text
+                        found_emails = extract_valid_emails(raw_html)
+                        clean_body = re.sub(r"<[^>]+>", " ", raw_html)
+                        page_text = f"{rss_desc} {clean_body[:1500]}"
+                except Exception as page_err:
+                    print("Page crawl skipped:", page_err)
+
             detected_email = found_emails[0] if found_emails else ""
-            
             if title and link:
                 fsbo_items.append(
-                    f"FSBO Title: {title} | Listing URL: {link} | Detected Owner Email: {detected_email} | Details: {full_desc[:800]}"
+                    f"FSBO Title: {title} | Listing URL: {link} | Detected Owner Email: {detected_email} | Details: {page_text[:1000]}"
                 )
     except Exception as e:
         print("Craigslist RSS fetch error:", e)
@@ -186,7 +215,11 @@ def fetch_real_texas_addresses():
             city = tags.get("addr:city", city_name)
             postcode = tags.get("addr:postcode", "77001")
             if num and street:
-                real_addresses.append(f"{num} {street}, {city}, TX {postcode}")
+                full_addr = f"{num} {street}, {city}, TX {postcode}"
+                sk_email, sk_name = lookup_owner_email_by_address(f"{num} {street}", city)
+                real_addresses.append(
+                    f"Address: {full_addr} | Detected Owner Email: {sk_email} | Detected Owner Name: {sk_name}"
+                )
     except Exception as e:
         print("Overpass fetch error:", e)
     return real_addresses
@@ -206,12 +239,25 @@ def process_outbound_queue():
 def process_manual_queue():
     pending = supabase.table("leads").select("*").eq("status", "Pending AI Review").execute().data
     for item in pending:
-        # Check if user pasted raw text containing an email alongside the address
-        pre_detected = extract_valid_emails(item.get("address", ""))
-        hint_email = pre_detected[0] if pre_detected else ""
+        raw_input = item.get("address", "")
+        pre_detected = extract_valid_emails(raw_input)
+
+        crawled_snippet = ""
+        if raw_input.strip().startswith("http"):
+            try:
+                page_res = requests.get(raw_input.strip(), headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+                if page_res.status_code == 200:
+                    page_emails = extract_valid_emails(page_res.text)
+                    pre_detected.extend([e for e in page_emails if e not in pre_detected])
+                    crawled_snippet = re.sub(r"<[^>]+>", " ", page_res.text)[:1200]
+            except Exception as e:
+                print("Manual URL crawl error:", e)
+
+        hint_email = (item.get("owner_email") or (pre_detected[0] if pre_detected else "")).strip()
 
         prompt = f"""
-        Analyze this Texas real estate address, listing URL, or pasted deal notes: "{item['address']}"
+        Analyze this Texas real estate address, listing URL, or pasted deal notes: "{raw_input}"
+        Crawled page details (if URL): "{crawled_snippet}"
         Pre-detected email (if any): "{hint_email}"
         Estimate realistic After-Repair Value (ARV) in USD, calculate a wholesale cash offer 
         using (ARV * 0.70) - 25000 repairs - 10000 assignment fee, rate deal potential 1-10, 
@@ -226,7 +272,13 @@ def process_manual_queue():
         photo = get_property_photo(data["address"], data["city"])
         final_email = (data.get("owner_email") or hint_email).strip()
 
-        # Automatically queue for sending if a valid owner email was caught
+        if "@" not in final_email:
+            sk_email, sk_name = lookup_owner_email_by_address(data["address"], data["city"])
+            if sk_email:
+                final_email = sk_email
+            if sk_name and data.get("owner_name") in ["", "Property Owner"]:
+                data["owner_name"] = sk_name
+
         next_status = "Ready to Email" if "@" in final_email else "Analyzed (Manual)"
 
         supabase.table("leads").update({
@@ -247,7 +299,6 @@ def process_manual_queue():
             f"Analyzed {data['address']}",
             f"Email: {final_email or 'None'} | Offer: ${data['offer_price']}"
         )
-
 
 def fetch_and_email_texas_deals():
     fsbo_items, fsbo_city = fetch_craigslist_fsbo()
@@ -272,7 +323,7 @@ def fetch_and_email_texas_deals():
     2. Set "city" to the Texas city (e.g., "{fsbo_city}").
     3. Estimate realistic ARV in USD and calculate a wholesale cash offer: (ARV * 0.70) - 25000 - 10000.
     4. Rate deal potential 1-10 (give 8-9 to FSBO listings with motivated keywords like fixer, as-is, must sell).
-    5. Set "owner_name" to the seller's name if mentioned, otherwise "FSBO Seller" for Craigslist items or "Property Owner (HCAD Lookup)" for map addresses.
+    5. Set "owner_name" to Detected Owner Name or seller's name if mentioned, otherwise "FSBO Seller" for Craigslist items or "Property Owner" for map addresses.
     6. Set "owner_email" to the Detected Owner Email or any real email found in the listing text; otherwise "".
     7. Write a short, polite cold outreach email offering a fast, as-is cash purchase.
 
@@ -296,7 +347,6 @@ def fetch_and_email_texas_deals():
         photo = get_property_photo(d["address"], d["city"])
         caught_email = (d.get("owner_email") or "").strip()
 
-        # If an email was caught, mark it "Ready to Email" so outbound queue sends it right away
         if "@" in caught_email:
             status_label = "Ready to Email"
             emails_caught += 1
@@ -326,9 +376,5 @@ def fetch_and_email_texas_deals():
             "Leads with emails are queued for automatic outreach."
         )
 
-
 if __name__ == "__main__":
-    populate_texas_cash_buyers()
-    process_manual_queue()
-    fetch_and_email_texas_deals()
-    process_outbound_queue()
+
