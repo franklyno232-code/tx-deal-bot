@@ -160,13 +160,19 @@ def populate_texas_cash_buyers():
     if added > 0:
         log_activity("NEW_BUYER", f"Added {added} Rated Cash Buyers ({city_focus})", f"Total buyers now: {len(existing_names) + added}")
 def fetch_craigslist_fsbo():
-    feed_url = random.choice([CL_HOUSTON_RSS, CL_DALLAS_RSS])
-    city_label = "Houston, TX" if "houston" in feed_url else "Dallas, TX"
+    texas_feeds = [
+        ("Houston, TX", dec("aHR0cHM6Ly9ob3VzdG9uLmNyYWlnc2xpc3Qub3JnL3NlYXJjaC9yZW8/Zm9ybWF0PXJzcyZxdWVyeT0lNDA=")),
+        ("Dallas, TX", dec("aHR0cHM6Ly9kYWxsYXMuY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3JtYXQ9cnNzJnF1ZXJ5PSU0MA==")),
+        ("Austin, TX", dec("aHR0cHM6Ly9hdXN0aW4uY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3JtYXQ9cnNzJnF1ZXJ5PSU0MA==")),
+        ("San Antonio, TX", dec("aHR0cHM6Ly9zYW5hbnRvbmlvLmNyYWlnc2xpc3Qub3JnL3NlYXJjaC9yZW8/Zm9ybWF0PXJzcyZxdWVyeT0lNDA=")),
+        ("Fort Worth, TX", dec("aHR0cHM6Ly9mb3J0d29ydGguY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3JtYXQ9cnNzJnF1ZXJ5PSU0MA=="))
+    ]
+    city_label, feed_url = random.choice(texas_feeds)
     fsbo_items = []
     try:
         r = requests.get(feed_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
         root = ET.fromstring(r.text)
-        for item in root.findall(".//{http://purl.org}item")[:10]:
+        for item in root.findall(".//{http://purl.org}item")[:12]:
             title = item.findtext("{http://purl.org}title", "")
             link = item.findtext("{http://purl.org}link", "")
             rss_desc = item.findtext("{http://purl.org}description", "")
@@ -186,43 +192,13 @@ def fetch_craigslist_fsbo():
                     print("Page crawl skipped:", page_err)
 
             detected_email = found_emails[0] if found_emails else ""
-            if title and link:
+            if title and link and detected_email:
                 fsbo_items.append(
                     f"FSBO Title: {title} | Listing URL: {link} | Detected Owner Email: {detected_email} | Details: {page_text[:1000]}"
                 )
     except Exception as e:
         print("Craigslist RSS fetch error:", e)
     return fsbo_items, city_label
-
-def fetch_real_texas_addresses():
-    zones = [
-        ("Houston", "(29.68,-95.45,29.82,-95.28)"),
-        ("Dallas", "(32.70,-96.88,32.85,-96.70)")
-    ]
-    city_name, bbox = random.choice(zones)
-    query = f"""
-    [out:json][timeout:15];
-    node["addr:housenumber"]["addr:street"]{bbox};
-    out body 12;
-    """
-    real_addresses = []
-    try:
-        r = requests.post(OVERPASS_URL, data={"data": query}, timeout=20).json()
-        for el in r.get("elements", [])[:6]:
-            tags = el.get("tags", {})
-            num = tags.get("addr:housenumber", "")
-            street = tags.get("addr:street", "")
-            city = tags.get("addr:city", city_name)
-            postcode = tags.get("addr:postcode", "77001")
-            if num and street:
-                full_addr = f"{num} {street}, {city}, TX {postcode}"
-                sk_email, sk_name = lookup_owner_email_by_address(f"{num} {street}", city)
-                real_addresses.append(
-                    f"Address: {full_addr} | Detected Owner Email: {sk_email} | Detected Owner Name: {sk_name}"
-                )
-    except Exception as e:
-        print("Overpass fetch error:", e)
-    return real_addresses
 
 def process_outbound_queue():
     ready = supabase.table("leads").select("*").eq("status", "Ready to Email").execute().data
@@ -299,32 +275,25 @@ def process_manual_queue():
             f"Analyzed {data['address']}",
             f"Email: {final_email or 'None'} | Offer: ${data['offer_price']}"
         )
-
 def fetch_and_email_texas_deals():
     fsbo_items, fsbo_city = fetch_craigslist_fsbo()
-    real_addrs = fetch_real_texas_addresses()
-
-    combined_source = ""
-    if fsbo_items:
-        combined_source += f"LIVE CRAIGSLIST FSBO LISTINGS ({fsbo_city}):\n" + "\n".join(fsbo_items) + "\n\n"
-    if real_addrs:
-        combined_source += "VERIFIED TEXAS RESIDENTIAL ADDRESSES:\n" + "\n".join(real_addrs)
-
-    if not combined_source.strip():
+    if not fsbo_items:
         return
+
+    combined_source = f"LIVE CRAIGSLIST FSBO LISTINGS WITH OWNER EMAIL ({fsbo_city}):\n" + "\n".join(fsbo_items)
 
     prompt = f"""
     You are an expert Texas real estate wholesale acquisition AI.
-    Analyze these real Texas leads (both live For-Sale-By-Owner listings and verified street addresses):
+    Analyze these live For-Sale-By-Owner (FSBO) Texas leads that already include a verified homeowner email:
     {combined_source}
 
     For EACH property:
-    1. Set "address" to the street address or FSBO listing title + URL.
-    2. Set "city" to the Texas city (e.g., "{fsbo_city}").
+    1. Set "address" to the street address (if mentioned) or FSBO listing title + URL.
+    2. Set "city" to "{fsbo_city}".
     3. Estimate realistic ARV in USD and calculate a wholesale cash offer: (ARV * 0.70) - 25000 - 10000.
-    4. Rate deal potential 1-10 (give 8-9 to FSBO listings with motivated keywords like fixer, as-is, must sell).
-    5. Set "owner_name" to Detected Owner Name or seller's name if mentioned, otherwise "FSBO Seller" for Craigslist items or "Property Owner" for map addresses.
-    6. Set "owner_email" to the Detected Owner Email or any real email found in the listing text; otherwise "".
+    4. Rate deal potential 1-10 (give 8-9 to motivated keywords like fixer, as-is, must sell, cash only).
+    5. Set "owner_name" to the seller's name if mentioned, otherwise "FSBO Seller".
+    6. Set "owner_email" to the exact Detected Owner Email.
     7. Write a short, polite cold outreach email offering a fast, as-is cash purchase.
 
     STRICT RULES:
@@ -337,47 +306,38 @@ def fetch_and_email_texas_deals():
 
     deals = ask_gemini(prompt)
     added = 0
-    emails_caught = 0
 
     for d in deals:
+        caught_email = (d.get("owner_email") or "").strip()
+        if "@" not in caught_email:
+            continue
+
         exists = supabase.table("leads").select("id").eq("address", d["address"]).execute().data
         if exists:
             continue
 
         photo = get_property_photo(d["address"], d["city"])
-        caught_email = (d.get("owner_email") or "").strip()
-
-        if "@" in caught_email:
-            status_label = "Ready to Email"
-            emails_caught += 1
-        elif "FSBO" in d.get("owner_name", ""):
-            status_label = "FSBO Active Seller"
-        else:
-            status_label = "Verified TX Address"
-
         supabase.table("leads").insert({
             "address": d["address"],
             "city": d["city"],
-            "owner_name": d.get("owner_name", "Property Owner"),
+            "owner_name": d.get("owner_name", "FSBO Seller"),
             "owner_email": caught_email,
             "estimated_arv": d["estimated_arv"],
             "offer_price": d["offer_price"],
-            "deal_score": d.get("deal_score", 7),
+            "deal_score": d.get("deal_score", 8),
             "ai_email_draft": d["ai_email_draft"],
             "image_url": photo,
-            "status": status_label
+            "status": "Ready to Email"
         }).execute()
         added += 1
 
-# ... (end of fetch_and_email_texas_deals function) ...
     if added > 0:
         log_activity(
             "NEW_DEAL",
-            f"Added {added} Texas Leads ({emails_caught} with Owner Email)",
-            "Leads with emails are queued for automatic outreach."
+            f"Added {added} FSBO Leads with Owner Email ({fsbo_city})",
+            "All new leads queued for immediate email outreach."
         )
 
-# 👇 PASTE THE NEW FUNCTION RIGHT HERE (FLUSH LEFT, 0 SPACES) 👇
 def blast_under_contract_deals_to_buyers():
     """Automatically emails matching cash buyers when a deal is marked 'Under Contract'."""
     contracted_deals = supabase.table("leads").select("*").eq("status", "Under Contract").execute().data
@@ -430,10 +390,11 @@ Frank - Texas Cash Acquisitions"""
                 f"Wholesale Price: ${buyer_price:,}"
             )
 
-# 👇 AND ADD IT INSIDE __main__ AT THE VERY BOTTOM 👇
 if __name__ == "__main__":
     populate_texas_cash_buyers()
     process_manual_queue()
     fetch_and_email_texas_deals()
     process_outbound_queue()
     blast_under_contract_deals_to_buyers()
+
+
