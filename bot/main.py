@@ -29,7 +29,7 @@ CL_DALLAS_RSS = dec("aHR0cHM6Ly9kYWxsYXMuY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3J
 SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
 
 def ask_gemini(prompt):
-    models_to_try = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
     for attempt in range(3):
         for model_name in models_to_try:
             try:
