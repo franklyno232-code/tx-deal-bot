@@ -1,6 +1,7 @@
 import os
 import json
 import time
+import random
 import base64
 import smtplib
 import urllib.parse
@@ -23,8 +24,19 @@ NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
 OVERPASS_URL = dec("aHR0cHM6Ly9vdmVycGFzcy1hcGkuZGUvYXBpL2ludGVycHJldGVy")
 SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
 
+def log_activity(event_type, title, details=""):
+    try:
+        supabase.table("activity_logs").insert({
+            "event_type": event_type,
+            "title": title,
+            "details": details
+        }).execute()
+    except Exception as e:
+        print("Log error:", e)
+
 def build_satellite_url(lon, lat):
-    delta = 0.0012
+    # Tighter zoom (0.00045) focuses directly on the individual house roof & driveway
+    delta = 0.00045
     bbox = f"{lon-delta},{lat-delta},{lon+delta},{lat+delta}"
     return f"{ARCGIS_BASE}?bbox={bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
 
@@ -57,37 +69,51 @@ def send_cold_email(to_email, subject, body):
         return False
 
 def populate_texas_cash_buyers():
-    existing = supabase.table("cash_buyers").select("id").execute().data
-    if len(existing) >= 5:
-        print("Cash buyers already populated.")
+    existing = supabase.table("cash_buyers").select("buyer_name").execute().data
+    existing_names = {b["buyer_name"] for b in existing}
+    if len(existing_names) >= 40:
         return
 
-    prompt = """
-    List 6 real, active Texas cash home buying companies and institutional single-family buyers 
-    that purchase distressed houses in Houston and Dallas, TX (HomeVestors of America, 
-    New Western Acquisitions, Opendoor, Offerpad, Sundae, and Tricon Residential).
+    city_focus = random.choice(["Houston, TX", "Dallas, TX", "San Antonio, TX", "Austin, TX"])
+    prompt = f"""
+    List 5 real, active cash home buying companies, real estate investment groups, or institutional SFR buyers 
+    that actively purchase distressed residential houses in {city_focus}.
+    Avoid repeating these already-saved companies: {list(existing_names)[:15]}.
     Return ONLY a valid JSON list of objects with exact keys:
-    "buyer_name", "buyer_email", "target_city", "max_budget" (integer like 350000).
+    "buyer_name", "buyer_email" (public acquisitions email or ""), "target_city", "max_budget" (integer like 350000).
     """
     res = client.models.generate_content(
         model="gemini-3.5-flash-lite",
         contents=prompt,
         config={"response_mime_type": "application/json"}
     )
+    added = 0
     for b in json.loads(res.text):
+        if b["buyer_name"] in existing_names:
+            continue
         supabase.table("cash_buyers").insert({
             "buyer_name": b["buyer_name"],
             "buyer_email": b.get("buyer_email", ""),
             "target_city": b["target_city"],
             "max_budget": b["max_budget"]
         }).execute()
-        print(f"Added Cash Buyer: {b['buyer_name']}")
+        added += 1
+    if added > 0:
+        log_activity("NEW_BUYER", f"Added {added} Texas Cash Buyers ({city_focus})", "Ready to receive wholesale deal sheets.")
 
 def fetch_real_texas_addresses():
-    query = """
+    # Rotates across different Houston & Dallas zones each run so deals keep growing continuously
+    zones = [
+        ("Houston", "(29.68,-95.45,29.82,-95.28)"),
+        ("Houston", "(29.72,-95.55,29.86,-95.38)"),
+        ("Dallas", "(32.70,-96.88,32.85,-96.70)"),
+        ("San Antonio", "(29.36,-98.58,29.50,-98.40)")
+    ]
+    city_name, bbox = random.choice(zones)
+    query = f"""
     [out:json][timeout:15];
-    node["addr:housenumber"]["addr:street"]["addr:city"~"Houston",i](29.68,-95.45,29.82,-95.28);
-    out body 12;
+    node["addr:housenumber"]["addr:street"]{bbox};
+    out body 15;
     """
     real_addresses = []
     try:
@@ -96,7 +122,7 @@ def fetch_real_texas_addresses():
             tags = el.get("tags", {})
             num = tags.get("addr:housenumber", "")
             street = tags.get("addr:street", "")
-            city = tags.get("addr:city", "Houston")
+            city = tags.get("addr:city", city_name)
             postcode = tags.get("addr:postcode", "77001")
             if num and street:
                 real_addresses.append(f"{num} {street}, {city}, TX {postcode}")
@@ -104,31 +130,39 @@ def fetch_real_texas_addresses():
         print("Overpass fetch error:", e)
     return real_addresses
 
-def analyze_single_target(raw_input):
-    prompt = f"""
-    Analyze this Texas real estate address or listing URL: "{raw_input}"
-    Estimate realistic After-Repair Value (ARV) in USD, calculate a wholesale cash offer 
-    using (ARV * 0.70) - 25000 repairs - 10000 assignment fee, rate deal potential 1-10, 
-    and write a polite, short cold email asking if they would consider an as-is cash offer.
-
-    STRICT RULES:
-    - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". All communication MUST be strictly via email reply.
-    - Sign off as "Frank".
-
-    Return ONLY valid JSON object with exact keys:
-    "address", "city", "owner_name", "owner_email", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
-    """
-    res = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config={"response_mime_type": "application/json"}
-    )
-    return json.loads(res.text)
+def process_outbound_queue():
+    # Sends emails for any lead where you added a real owner/agent email on the dashboard!
+    ready = supabase.table("leads").select("*").eq("status", "Ready to Email").execute().data
+    for lead in ready:
+        to_email = (lead.get("owner_email") or "").strip()
+        if not to_email:
+            continue
+        subject = f"Quick cash offer question regarding {lead['address']}"
+        if send_cold_email(to_email, subject, lead["ai_email_draft"]):
+            supabase.table("leads").update({"status": "Emailed (In Progress)"}).eq("id", lead["id"]).execute()
+            log_activity("EMAIL_SENT", f"Offer Emailed to {to_email}", f"Property: {lead['address']} | Offer: ${lead['offer_price']}")
+            time.sleep(4)
 
 def process_manual_queue():
     pending = supabase.table("leads").select("*").eq("status", "Pending AI Review").execute().data
     for item in pending:
-        data = analyze_single_target(item["address"])
+        prompt = f"""
+        Analyze this Texas real estate address or listing URL: "{item['address']}"
+        Estimate realistic After-Repair Value (ARV) in USD, calculate a wholesale cash offer 
+        using (ARV * 0.70) - 25000 repairs - 10000 assignment fee, rate deal potential 1-10, 
+        and write a polite, short cold email asking if they would consider an as-is cash offer.
+        STRICT RULES:
+        - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". All communication MUST be strictly via email reply.
+        - Sign off as "Frank".
+        Return ONLY valid JSON object with exact keys:
+        "address", "city", "owner_name", "owner_email", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
+        """
+        res = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=prompt,
+            config={"response_mime_type": "application/json"}
+        )
+        data = json.loads(res.text)
         photo = get_property_photo(data["address"], data["city"])
         supabase.table("leads").update({
             "address": data["address"],
@@ -142,34 +176,24 @@ def process_manual_queue():
             "image_url": photo,
             "status": "Analyzed (Manual)"
         }).eq("id", item["id"]).execute()
+        log_activity("MANUAL_SCAN", f"Analyzed {data['address']}", f"ARV: ${data['estimated_arv']} | Offer: ${data['offer_price']}")
 
 def fetch_and_email_texas_deals():
     real_addrs = fetch_real_texas_addresses()
-    print(f"Fetched {len(real_addrs)} real verified TX addresses.")
     if not real_addrs:
-        real_addrs = [
-            "4812 Telephone Rd, Houston, TX 77087",
-            "3418 Dowling St, Houston, TX 77004",
-            "6109 Lyons Ave, Houston, TX 77020",
-            "2914 Jensen Dr, Houston, TX 77026",
-            "5210 Martin Luther King Blvd, Houston, TX 77021",
-            "1908 S Beckley Ave, Dallas, TX 75224",
-            "3115 Malcolm X Blvd, Dallas, TX 75215",
-            "4220 Lancaster Rd, Dallas, TX 75216"
-        ]
+        return
 
     prompt = f"""
     You are an expert Texas real estate wholesale acquisition AI.
-    Here are {len(real_addrs)} REAL verified residential property addresses in Houston and Dallas, Texas:
+    Here are {len(real_addrs)} REAL verified residential property addresses in Texas:
     {chr(10).join(real_addrs)}
 
     For EACH property address:
     1. Keep the exact real street address provided.
     2. Estimate realistic neighborhood After-Repair Value (ARV) in USD and calculate a wholesale cash offer: (ARV * 0.70) - 25000 - 10000.
     3. Rate deal potential 1-10.
-    4. Set "owner_name" to "Property Owner (HCAD Lookup Needed)" (do NOT invent fake owner names).
-    5. Set "owner_email" to "" (do NOT invent fake emails).
-    6. Write a short, polite cold outreach email addressed to the homeowner offering a fast, as-is cash purchase.
+    4. Set "owner_name" to "Property Owner (HCAD Lookup Needed)" and "owner_email" to "".
+    5. Write a short, polite cold outreach email addressed to the homeowner offering a fast, as-is cash purchase.
 
     STRICT RULES:
     - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". State clearly: "Please feel free to reply directly to this email if you would consider an as-is cash offer."
@@ -185,12 +209,11 @@ def fetch_and_email_texas_deals():
         config={"response_mime_type": "application/json"}
     )
 
-    deals = json.loads(res.text)
-    for d in deals:
+    added = 0
+    for d in json.loads(res.text):
         exists = supabase.table("leads").select("id").eq("address", d["address"]).execute().data
         if exists:
             continue
-
         photo = get_property_photo(d["address"], d["city"])
         supabase.table("leads").insert({
             "address": d["address"],
@@ -202,11 +225,13 @@ def fetch_and_email_texas_deals():
             "deal_score": d.get("deal_score", 7),
             "ai_email_draft": d["ai_email_draft"],
             "image_url": photo,
-            "status": "Verified TX Address"
-        }).execute()
-        print(f"Saved real TX property: {d['address']}")
-
-if __name__ == "__main__":
-    populate_texas_cash_buyers()
-    process_manual_queue()
-    fetch_and_email_texas_deals()
+"status": "Verified TX Address"
+}).execute()
+added += 1
+if added > 0:
+log_activity("NEW_DEAL", f"Discovered {added} New Verified TX Properties", "Satellite imagery & ARV offers generated.")
+if name == "main":
+populate_texas_cash_buyers()
+process_manual_queue()
+process_outbound_queue()
+fetch_and_email_texas_deals()
