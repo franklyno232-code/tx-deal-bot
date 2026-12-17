@@ -15,7 +15,6 @@ client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
-# Decodes exact URLs safely so chat formatters can never corrupt them
 def dec(b64_str):
     return base64.b64decode(b64_str).decode("utf-8")
 
@@ -113,7 +112,7 @@ def analyze_single_target(raw_input):
     and write a polite, short cold email asking if they would consider an as-is cash offer.
 
     STRICT RULES:
-    - NEVER mention phone calls, calling, or texting. All communication MUST be strictly via email reply.
+    - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". All communication MUST be strictly via email reply.
     - Sign off as "Frank".
 
     Return ONLY valid JSON object with exact keys:
@@ -145,7 +144,7 @@ def process_manual_queue():
         }).eq("id", item["id"]).execute()
 
 def fetch_and_email_texas_deals():
-       real_addrs = fetch_real_texas_addresses()
+    real_addrs = fetch_real_texas_addresses()
     print(f"Fetched {len(real_addrs)} real verified TX addresses.")
     if not real_addrs:
         real_addrs = [
@@ -159,9 +158,9 @@ def fetch_and_email_texas_deals():
             "4220 Lancaster Rd, Dallas, TX 75216"
         ]
 
-   prompt = f"""
+    prompt = f"""
     You are an expert Texas real estate wholesale acquisition AI.
-    Here are {len(real_addrs)} REAL verified residential property addresses in Houston, Texas:
+    Here are {len(real_addrs)} REAL verified residential property addresses in Houston and Dallas, Texas:
     {chr(10).join(real_addrs)}
 
     For EACH property address:
