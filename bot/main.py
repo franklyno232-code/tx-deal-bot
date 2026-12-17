@@ -27,6 +27,22 @@ CL_HOUSTON_RSS = dec("aHR0cHM6Ly9ob3VzdG9uLmNyYWlnc2xpc3Qub3JnL3NlYXJjaC9yZW8/Zm
 CL_DALLAS_RSS = dec("aHR0cHM6Ly9kYWxsYXMuY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3JtYXQ9cnNz")
 SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
 
+def ask_gemini(prompt):
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+    for attempt in range(3):
+        for model_name in models_to_try:
+            try:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config={"response_mime_type": "application/json"}
+                )
+                return json.loads(res.text)
+            except Exception as e:
+                print(f"Model {model_name} busy (attempt {attempt+1}): {e}")
+                time.sleep(4)
+    raise RuntimeError("All Gemini models temporarily busy.")
+
 def log_activity(event_type, title, details=""):
     try:
         supabase.table("activity_logs").insert({
@@ -84,13 +100,8 @@ def populate_texas_cash_buyers():
     Return ONLY a valid JSON list of objects with exact keys:
     "buyer_name", "buyer_email" (public acquisitions email or ""), "target_city", "max_budget" (integer like 350000).
     """
-    res = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config={"response_mime_type": "application/json"}
-    )
     added = 0
-    for b in json.loads(res.text):
+    for b in ask_gemini(prompt):
         if b["buyer_name"] in existing_names:
             continue
         supabase.table("cash_buyers").insert({
@@ -171,12 +182,7 @@ def process_manual_queue():
         Return ONLY valid JSON object with exact keys:
         "address", "city", "owner_name", "owner_email", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
         """
-        res = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=prompt,
-            config={"response_mime_type": "application/json"}
-        )
-        data = json.loads(res.text)
+        data = ask_gemini(prompt)
         photo = get_property_photo(data["address"], data["city"])
         supabase.table("leads").update({
             "address": data["address"],
@@ -227,14 +233,9 @@ def fetch_and_email_texas_deals():
     "address", "city", "owner_name", "owner_email", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
     """
 
-    res = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config={"response_mime_type": "application/json"}
-    )
-
+    deals = ask_gemini(prompt)
     added = 0
-    for d in json.loads(res.text):
+    for d in deals:
         exists = supabase.table("leads").select("id").eq("address", d["address"]).execute().data
         if exists:
             continue
@@ -262,5 +263,3 @@ if __name__ == "__main__":
     process_manual_queue()
     process_outbound_queue()
     fetch_and_email_texas_deals()
-
-
