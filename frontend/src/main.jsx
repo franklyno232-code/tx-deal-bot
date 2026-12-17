@@ -54,7 +54,7 @@ function App() {
     setManualInput('');
     await loadAllData();
     setLoading(false);
-    alert('Queued! Now run "Run Texas AI Deal Bot" in GitHub Actions.');
+    alert('Queued! Run "Run Texas AI Deal Bot" in GitHub Actions.');
   }
 
   function generateContract(lead) {
