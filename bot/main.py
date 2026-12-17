@@ -369,6 +369,7 @@ def fetch_and_email_texas_deals():
         }).execute()
         added += 1
 
+# ... (end of fetch_and_email_texas_deals function) ...
     if added > 0:
         log_activity(
             "NEW_DEAL",
@@ -376,8 +377,63 @@ def fetch_and_email_texas_deals():
             "Leads with emails are queued for automatic outreach."
         )
 
+# 👇 PASTE THE NEW FUNCTION RIGHT HERE (FLUSH LEFT, 0 SPACES) 👇
+def blast_under_contract_deals_to_buyers():
+    """Automatically emails matching cash buyers when a deal is marked 'Under Contract'."""
+    contracted_deals = supabase.table("leads").select("*").eq("status", "Under Contract").execute().data
+    if not contracted_deals:
+        return
+
+    buyers = supabase.table("cash_buyers").select("*").order("reputation_score", desc=True).execute().data
+
+    for deal in contracted_deals:
+        buyer_price = (int(deal.get("offer_price") or 100000)) + 10000
+        deal_city = (deal.get("city") or "").lower()
+        sent_count = 0
+
+        for b in buyers:
+            b_email = (b.get("buyer_email") or "").strip()
+            target_city = (b.get("target_city") or "").lower().split(",")[0]
+            max_budget = int(b.get("max_budget") or 0)
+
+            if "@" not in b_email or sent_count >= 5:
+                continue
+            if target_city and target_city not in deal_city:
+                continue
+            if max_budget and buyer_price > max_budget:
+                continue
+
+            subject = f"Off-Market Texas Wholesale Deal: {deal['address']} (${buyer_price:,})"
+            body = f"""Hi {b['buyer_name']} Acquisitions Team,
+
+We have an off-market Texas residential property locked under contract that matches your {b['target_city']} buying criteria:
+
+- Property Address: {deal['address']}, {deal['city']}
+- Estimated ARV: ${deal.get('estimated_arv', 'TBD')}
+- Wholesale Cash Price: ${buyer_price:,} (Includes $10k assignment fee)
+- Closing Terms: Sold AS-IS, fast 14-day cash close via Texas investor-friendly title company.
+
+Please reply directly to this email if you would like the walkthrough photos and assignment contract.
+
+Best regards,
+Frank - Texas Cash Acquisitions"""
+
+            if send_cold_email(b_email, subject, body):
+                sent_count += 1
+                time.sleep(3)
+
+        if sent_count > 0:
+            supabase.table("leads").update({"status": "Pitched to Buyers"}).eq("id", deal["id"]).execute()
+            log_activity(
+                "BUYER_BLAST",
+                f"Pitched {deal['address']} to {sent_count} Cash Buyers",
+                f"Wholesale Price: ${buyer_price:,}"
+            )
+
+# 👇 AND ADD IT INSIDE __main__ AT THE VERY BOTTOM 👇
 if __name__ == "__main__":
     populate_texas_cash_buyers()
     process_manual_queue()
     fetch_and_email_texas_deals()
     process_outbound_queue()
+    blast_under_contract_deals_to_buyers()
