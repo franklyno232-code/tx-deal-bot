@@ -5,10 +5,16 @@ import time
 import random
 import base64
 import smtplib
+import imaplib
+import email as py_email
 import urllib.parse
 import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from email.mime.application import MIMEApplication
 import requests
+from fpdf import FPDF
 from supabase import create_client
 from google import genai
 
@@ -19,15 +25,16 @@ GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 SKIPTRACE_API_KEY = os.environ.get("SKIPTRACE_API_KEY", "")
 
+BUYER_LEGAL_NAME = "Franklyn Kosisochukwu Okeke"
+
 def dec(b64_str):
     return base64.b64decode(b64_str).decode("utf-8")
 
 ARCGIS_BASE = dec("aHR0cHM6Ly9zZXJ2ZXIuYXJjZ2lzb25saW5lLmNvbS9BcmNHSVMvcmVzdC9zZXJ2aWNlcy9Xb3JsZF9JbWFnZXJ5L01hcFNlcnZlci9leHBvcnQ=")
 NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
-OVERPASS_URL = dec("aHR0cHM6Ly9vdmVycGFzcy1hcGkuZGUvYXBpL2ludGVycHJldGVy")
-CL_HOUSTON_RSS = dec("aHR0cHM6Ly9ob3VzdG9uLmNyYWlnc2xpc3Qub3JnL3NlYXJjaC9yZW8/Zm9ybWF0PXJzcw==")
-CL_DALLAS_RSS = dec("aHR0cHM6Ly9kYWxsYXMuY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3JtYXQ9cnNz")
 SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
+IMAP_HOST = dec("aW1hcC5nbWFpbC5jb20=")
+BING_SEARCH_RSS = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9")
 
 def ask_gemini(prompt):
     models_to_try = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
@@ -59,10 +66,15 @@ def extract_valid_emails(text):
     if not text:
         return []
     raw_emails = re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
-    blocked_domains = ["craigslist.org", "example.com", "test.com", "sentry.io", "domain.com", "w3.org", "purl.org"]
+    blocked_domains = [
+        "craigslist.org", "example.com", "test.com", "sentry.io",
+        "domain.com", "w3.org", "purl.org", "bing.com", "microsoft.com"
+    ]
+    if GMAIL_USER:
+        blocked_domains.append(GMAIL_USER.lower())
     valid = []
-    for email in raw_emails:
-        clean = email.strip().lower()
+    for email_addr in raw_emails:
+        clean = email_addr.strip().lower()
         if not any(bad in clean for bad in blocked_domains) and clean not in valid:
             valid.append(clean)
     return valid
@@ -119,99 +131,19 @@ def send_cold_email(to_email, subject, body):
         print(f"Email failed for {to_email}: {e}")
         return False
 
-def populate_texas_cash_buyers():
-    existing = supabase.table("cash_buyers").select("buyer_name").execute().data
-    existing_names = {b["buyer_name"] for b in existing}
-    if len(existing_names) >= 60:
-        return
-
-    city_focus = random.choice(["Houston, TX", "Dallas, TX", "San Antonio, TX", "Austin, TX", "Fort Worth, TX"])
-    prompt = f"""
-    List 10 real, active cash home buying companies, local house flippers, or institutional SFR buyers 
-    that actively purchase distressed residential houses in {city_focus}.
-    Avoid repeating these already-saved companies: {list(existing_names)[:25]}.
-
-    Evaluate each buyer's market reputation based on public track record, BBB/Google presence, and closing reliability.
-    Return ONLY a valid JSON list of objects with exact keys:
-    - "buyer_name": string
-    - "buyer_email": public acquisitions email or ""
-    - "target_city": string
-    - "max_budget": integer (e.g., 350000)
-    - "reputation_score": integer from 1 to 10 (10 = established institutional buyer with verified fast closings)
-    - "reputation_tier": string ("Verified Institutional", "Established Local Flipper", or "Emerging Buyer")
-    - "closing_speed": string (e.g., "7-10 Days", "14 Days")
-    - "buyer_details": short 1-sentence summary of their buying criteria, property types, and track record
-    """
-    added = 0
-    for b in ask_gemini(prompt):
-        if b["buyer_name"] in existing_names:
-            continue
-        supabase.table("cash_buyers").insert({
-            "buyer_name": b["buyer_name"],
-            "buyer_email": b.get("buyer_email", ""),
-            "target_city": b["target_city"],
-            "max_budget": b["max_budget"],
-            "reputation_score": b.get("reputation_score", 7),
-            "reputation_tier": b.get("reputation_tier", "Established Local Flipper"),
-            "closing_speed": b.get("closing_speed", "10-14 Days"),
-            "buyer_details": b.get("buyer_details", "Purchases distressed single-family homes as-is.")
-        }).execute()
-        added += 1
-    if added > 0:
-        log_activity("NEW_BUYER", f"Added {added} Rated Cash Buyers ({city_focus})", f"Total buyers now: {len(existing_names) + added}")
-def fetch_craigslist_fsbo():
-    texas_feeds = [
-        ("Houston, TX", dec("aHR0cHM6Ly9ob3VzdG9uLmNyYWlnc2xpc3Qub3JnL3NlYXJjaC9yZW8/Zm9ybWF0PXJzcyZxdWVyeT0lNDA=")),
-        ("Dallas, TX", dec("aHR0cHM6Ly9kYWxsYXMuY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3JtYXQ9cnNzJnF1ZXJ5PSU0MA==")),
-        ("Austin, TX", dec("aHR0cHM6Ly9hdXN0aW4uY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3JtYXQ9cnNzJnF1ZXJ5PSU0MA==")),
-        ("San Antonio, TX", dec("aHR0cHM6Ly9zYW5hbnRvbmlvLmNyYWlnc2xpc3Qub3JnL3NlYXJjaC9yZW8/Zm9ybWF0PXJzcyZxdWVyeT0lNDA=")),
-        ("Fort Worth, TX", dec("aHR0cHM6Ly9mb3J0d29ydGguY3JhaWdzbGlzdC5vcmcvc2VhcmNoL3Jlbz9mb3JtYXQ9cnNzJnF1ZXJ5PSU0MA=="))
-    ]
-    city_label, feed_url = random.choice(texas_feeds)
-    fsbo_items = []
+def cleanup_stale_leads():
+    """Marks unreturned leads older than 30 days as Expired so they don't clog the queue."""
     try:
-        r = requests.get(feed_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
-        root = ET.fromstring(r.text)
-        for item in root.findall(".//{http://purl.org}item")[:12]:
-            title = item.findtext("{http://purl.org}title", "")
-            link = item.findtext("{http://purl.org}link", "")
-            rss_desc = item.findtext("{http://purl.org}description", "")
-
-            found_emails = extract_valid_emails(f"{title} {rss_desc}")
-            page_text = rss_desc
-            if not found_emails and link:
-                try:
-                    time.sleep(1.5)
-                    page_res = requests.get(link, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-                    if page_res.status_code == 200:
-                        raw_html = page_res.text
-                        found_emails = extract_valid_emails(raw_html)
-                        clean_body = re.sub(r"<[^>]+>", " ", raw_html)
-                        page_text = f"{rss_desc} {clean_body[:1500]}"
-                except Exception as page_err:
-                    print("Page crawl skipped:", page_err)
-
-            detected_email = found_emails[0] if found_emails else ""
-            if title and link and detected_email:
-                fsbo_items.append(
-                    f"FSBO Title: {title} | Listing URL: {link} | Detected Owner Email: {detected_email} | Details: {page_text[:1000]}"
-                )
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        stale = supabase.table("leads").select("id").in_(
+            "status", ["Ready to Email", "Emailed (In Progress)", "Followed Up", "Verified TX Address", "FSBO Active Seller"]
+        ).lt("created_at", cutoff).execute().data
+        for s in stale:
+            supabase.table("leads").update({"status": "Expired / Off-Market"}).eq("id", s["id"]).execute()
+        if stale:
+            log_activity("CLEANUP", f"Archived {len(stale)} Stale Leads (>30 Days)", "Filtered out old listings to keep pipeline fresh.")
     except Exception as e:
-        print("Craigslist RSS fetch error:", e)
-    return fsbo_items, city_label
-
-def process_outbound_queue():
-    ready = supabase.table("leads").select("*").eq("status", "Ready to Email").execute().data
-    for lead in ready:
-        to_email = (lead.get("owner_email") or "").strip()
-        if not to_email:
-            continue
-        subject = f"Quick cash offer question regarding {lead['address']}"
-        if send_cold_email(to_email, subject, lead["ai_email_draft"]):
-            supabase.table("leads").update({"status": "Emailed (In Progress)"}).eq("id", lead["id"]).execute()
-            log_activity("EMAIL_SENT", f"Offer Emailed to {to_email}", f"Property: {lead['address']} | Offer: ${lead['offer_price']}")
-            time.sleep(4)
-
+        print("Cleanup error:", e)
 def process_manual_queue():
     pending = supabase.table("leads").select("*").eq("status", "Pending AI Review").execute().data
     for item in pending:
@@ -275,68 +207,413 @@ def process_manual_queue():
             f"Analyzed {data['address']}",
             f"Email: {final_email or 'None'} | Offer: ${data['offer_price']}"
         )
+
 def fetch_and_email_texas_deals():
-    fsbo_items, fsbo_city = fetch_craigslist_fsbo()
+    fsbo_items, _ = fetch_craigslist_fsbo()
     if not fsbo_items:
+        log_activity("SCAN_INFO", "No new FSBO emails found this cycle", "Will retry on next scheduled scan.")
         return
 
-    combined_source = f"LIVE CRAIGSLIST FSBO LISTINGS WITH OWNER EMAIL ({fsbo_city}):\n" + "\n".join(fsbo_items)
-
-    prompt = f"""
-    You are an expert Texas real estate wholesale acquisition AI.
-    Analyze these live For-Sale-By-Owner (FSBO) Texas leads that already include a verified homeowner email:
-    {combined_source}
-
-    For EACH property:
-    1. Set "address" to the street address (if mentioned) or FSBO listing title + URL.
-    2. Set "city" to "{fsbo_city}".
-    3. Estimate realistic ARV in USD and calculate a wholesale cash offer: (ARV * 0.70) - 25000 - 10000.
-    4. Rate deal potential 1-10 (give 8-9 to motivated keywords like fixer, as-is, must sell, cash only).
-    5. Set "owner_name" to the seller's name if mentioned, otherwise "FSBO Seller".
-    6. Set "owner_email" to the exact Detected Owner Email.
-    7. Write a short, polite cold outreach email offering a fast, as-is cash purchase.
-
-    STRICT RULES:
-    - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". State clearly: "Please feel free to reply directly to this email if you would consider an as-is cash offer."
-    - Sign off as "Frank".
-
-    Return ONLY valid JSON list of objects with exact keys:
-    "address", "city", "owner_name", "owner_email", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
-    """
-
-    deals = ask_gemini(prompt)
     added = 0
+    for i in range(0, len(fsbo_items), 10):
+        batch = fsbo_items[i:i+10]
+        combined_source = "LIVE TEXAS FSBO LISTINGS WITH OWNER EMAIL:\n" + "\n".join(batch)
 
-    for d in deals:
-        caught_email = (d.get("owner_email") or "").strip()
-        if "@" not in caught_email:
-            continue
+        prompt = f"""
+        You are an expert Texas real estate wholesale acquisition AI.
+        Analyze these live For-Sale-By-Owner (FSBO) Texas leads that already include a verified homeowner email:
+        {combined_source}
 
-        exists = supabase.table("leads").select("id").eq("address", d["address"]).execute().data
-        if exists:
-            continue
+        For EACH property:
+        1. Set "address" to the street address (if mentioned) or FSBO listing title + URL.
+        2. Set "city" to the Texas city listed for that item (e.g., "Houston, TX", "Dallas, TX").
+        3. Estimate realistic ARV in USD and calculate a wholesale cash offer: (ARV * 0.70) - 25000 - 10000.
+        4. Rate deal potential 1-10 (give 8-9 to motivated keywords like fixer, as-is, must sell, cash only).
+        5. Set "owner_name" to the seller's name if mentioned, otherwise "FSBO Seller".
+        6. Set "owner_email" to the exact Detected Owner Email.
+        7. Write a short, polite cold outreach email offering a fast, as-is cash purchase.
 
-        photo = get_property_photo(d["address"], d["city"])
-        supabase.table("leads").insert({
-            "address": d["address"],
-            "city": d["city"],
-            "owner_name": d.get("owner_name", "FSBO Seller"),
-            "owner_email": caught_email,
-            "estimated_arv": d["estimated_arv"],
-            "offer_price": d["offer_price"],
-            "deal_score": d.get("deal_score", 8),
-            "ai_email_draft": d["ai_email_draft"],
-            "image_url": photo,
-            "status": "Ready to Email"
-        }).execute()
-        added += 1
+        STRICT RULES:
+        - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". State clearly: "Please feel free to reply directly to this email if you would consider an as-is cash offer."
+        - Sign off as "Frank".
+
+        Return ONLY valid JSON list of objects with exact keys:
+        "address", "city", "owner_name", "owner_email", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
+        """
+
+        deals = ask_gemini(prompt)
+        for d in deals:
+            caught_email = (d.get("owner_email") or "").strip().lower()
+            if "@" not in caught_email:
+                continue
+
+            exists = supabase.table("leads").select("id").eq("owner_email", caught_email).execute().data
+            if exists:
+                continue
+
+            photo = get_property_photo(d["address"], d["city"])
+            supabase.table("leads").insert({
+                "address": d["address"],
+                "city": d["city"],
+                "owner_name": d.get("owner_name", "FSBO Seller"),
+                "owner_email": caught_email,
+                "estimated_arv": d["estimated_arv"],
+                "offer_price": d["offer_price"],
+                "deal_score": d.get("deal_score", 8),
+                "ai_email_draft": d["ai_email_draft"],
+                "image_url": photo,
+                "status": "Ready to Email"
+            }).execute()
+            added += 1
 
     if added > 0:
         log_activity(
             "NEW_DEAL",
-            f"Added {added} FSBO Leads with Owner Email ({fsbo_city})",
-            "All new leads queued for immediate email outreach."
+            f"Caught {added} New FSBO Owners with Emails",
+            "Queued all new owners for immediate cash offer outreach."
         )
+
+def create_and_send_contract_pdf(lead):
+    """Generates a filled Texas Purchase Contract PDF signed by Franklyn Kosisochukwu Okeke and emails it to the seller."""
+    to_email = (lead.get("owner_email") or "").strip()
+    if not GMAIL_USER or not GMAIL_PASS or "@" not in to_email:
+        return False
+
+    try:
+        pdf = FPDF()
+        pdf.add_page()
+        pdf.set_font("Helvetica", "B", 15)
+        pdf.cell(0, 10, "TEXAS RESIDENTIAL REAL ESTATE PURCHASE AGREEMENT", ln=True, align="C")
+        pdf.ln(5)
+
+        pdf.set_font("Helvetica", "", 11)
+        offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
+        today_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
+
+        contract_lines = [
+            f"Date: {today_str}",
+            f"1. PARTIES: {lead.get('owner_name', 'Property Owner')} (Seller) agrees to sell and convey to",
+            f"   {BUYER_LEGAL_NAME} and/or Assigns (Buyer) the real property described below.",
+            f"2. PROPERTY: {lead['address']}, {lead['city']}, Texas.",
+            f"3. PURCHASE PRICE: Total cash purchase price of {offer_amt} payable at closing.",
+            "4. CONDITION: Property is sold in its present AS-IS condition. Buyer covers standard title",
+            "   and escrow closing costs.",
+            "5. CLOSING & ESCROW: Closing shall occur within 14 days at an investor-friendly Texas",
+            "   title company (Alamo Title / Texas National Title). Buyer may assign this contract.",
+            "6. OPTION PERIOD: Buyer shall have a 10-day unrestricted inspection/option period.",
+            "",
+            "AGREED AND ACCEPTED:",
+            "",
+            "Seller Signature: ___________________________    Date: _______________",
+            f"Seller Printed Name: {lead.get('owner_name', 'Property Owner')}",
+            "",
+            f"Buyer Signature:  ___/s/ {BUYER_LEGAL_NAME}___    Date: {today_str}",
+            f"Buyer Printed Name: {BUYER_LEGAL_NAME}"
+        ]
+
+        for line in contract_lines:
+            pdf.cell(0, 8, line, ln=True)
+
+        pdf_path = f"/tmp/Texas_Purchase_Agreement_{lead['id']}.pdf"
+        pdf.output(pdf_path)
+
+        msg = MIMEMultipart()
+        msg["Subject"] = f"Purchase Agreement Ready for Signature: {lead['address']}"
+        msg["From"] = f"{BUYER_LEGAL_NAME} - Texas Cash Acquisitions <{GMAIL_USER}>"
+        msg["To"] = to_email
+
+        body_text = f"""Hi {lead.get('owner_name', 'there')},
+
+Thank you for confirming your interest in our cash offer for {lead['address']}.
+
+Attached is the 1-page Texas Residential Purchase Agreement for {offer_amt} (as-is, zero repairs, all standard closing costs covered by us). Please sign and reply directly to this email with the signed copy so we can open escrow with the Texas title company right away.
+
+Best regards,
+{BUYER_LEGAL_NAME}
+Texas Cash Acquisitions"""
+        msg.attach(MIMEText(body_text, "plain"))
+
+        with open(pdf_path, "rb") as f:
+            part = MIMEApplication(f.read(), Name="Texas_Purchase_Agreement.pdf")
+            part["Content-Disposition"] = 'attachment; filename="Texas_Purchase_Agreement.pdf"'
+            msg.attach(part)
+
+        with smtplib.SMTP_SSL(SMTP_HOST, 465) as server:
+            server.login(GMAIL_USER, GMAIL_PASS)
+            server.send_message(msg)
+
+        return True
+    except Exception as e:
+        print("PDF Contract generation/email error:", e)
+        return False
+
+def check_seller_replies_and_advance():
+    """Checks Gmail inbox for homeowner replies; auto-sends PDF contract and advances to buyer blast if they agree."""
+    if not GMAIL_USER or not GMAIL_PASS:
+        return
+    try:
+        mail = imaplib.IMAP4_SSL(IMAP_HOST)
+        mail.login(GMAIL_USER, GMAIL_PASS)
+        mail.select("inbox")
+def process_manual_queue():
+    pending = supabase.table("leads").select("*").eq("status", "Pending AI Review").execute().data
+    for item in pending:
+        raw_input = item.get("address", "")
+        pre_detected = extract_valid_emails(raw_input)
+
+        crawled_snippet = ""
+        if raw_input.strip().startswith("http"):
+            try:
+                page_res = requests.get(raw_input.strip(), headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+                if page_res.status_code == 200:
+                    page_emails = extract_valid_emails(page_res.text)
+                    pre_detected.extend([e for e in page_emails if e not in pre_detected])
+                    crawled_snippet = re.sub(r"<[^>]+>", " ", page_res.text)[:1200]
+            except Exception as e:
+                print("Manual URL crawl error:", e)
+
+        hint_email = (item.get("owner_email") or (pre_detected[0] if pre_detected else "")).strip()
+
+        prompt = f"""
+        Analyze this Texas real estate address, listing URL, or pasted deal notes: "{raw_input}"
+        Crawled page details (if URL): "{crawled_snippet}"
+        Pre-detected email (if any): "{hint_email}"
+        Estimate realistic After-Repair Value (ARV) in USD, calculate a wholesale cash offer 
+        using (ARV * 0.70) - 25000 repairs - 10000 assignment fee, rate deal potential 1-10, 
+        extract the homeowner's email address if present, and write a polite, short cold email asking if they would consider an as-is cash offer.
+        STRICT RULES:
+        - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". All communication MUST be strictly via email reply.
+        - Sign off as "Frank".
+        Return ONLY valid JSON object with exact keys:
+        "address", "city", "owner_name", "owner_email", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
+        """
+        data = ask_gemini(prompt)
+        photo = get_property_photo(data["address"], data["city"])
+        final_email = (data.get("owner_email") or hint_email).strip()
+
+        if "@" not in final_email:
+            sk_email, sk_name = lookup_owner_email_by_address(data["address"], data["city"])
+            if sk_email:
+                final_email = sk_email
+            if sk_name and data.get("owner_name") in ["", "Property Owner"]:
+                data["owner_name"] = sk_name
+
+        next_status = "Ready to Email" if "@" in final_email else "Analyzed (Manual)"
+
+        supabase.table("leads").update({
+            "address": data["address"],
+            "city": data["city"],
+            "owner_name": data.get("owner_name", "Property Owner"),
+            "owner_email": final_email,
+            "estimated_arv": data["estimated_arv"],
+            "offer_price": data["offer_price"],
+            "deal_score": data.get("deal_score", 8),
+            "ai_email_draft": data["ai_email_draft"],
+            "image_url": photo,
+            "status": next_status
+        }).eq("id", item["id"]).execute()
+
+        log_activity(
+            "MANUAL_SCAN",
+            f"Analyzed {data['address']}",
+            f"Email: {final_email or 'None'} | Offer: ${data['offer_price']}"
+        )
+
+def fetch_and_email_texas_deals():
+    fsbo_items, _ = fetch_craigslist_fsbo()
+    if not fsbo_items:
+        log_activity("SCAN_INFO", "No new FSBO emails found this cycle", "Will retry on next scheduled scan.")
+        return
+
+    added = 0
+    for i in range(0, len(fsbo_items), 10):
+        batch = fsbo_items[i:i+10]
+        combined_source = "LIVE TEXAS FSBO LISTINGS WITH OWNER EMAIL:\n" + "\n".join(batch)
+
+        prompt = f"""
+        You are an expert Texas real estate wholesale acquisition AI.
+        Analyze these live For-Sale-By-Owner (FSBO) Texas leads that already include a verified homeowner email:
+        {combined_source}
+
+        For EACH property:
+        1. Set "address" to the street address (if mentioned) or FSBO listing title + URL.
+        2. Set "city" to the Texas city listed for that item (e.g., "Houston, TX", "Dallas, TX").
+        3. Estimate realistic ARV in USD and calculate a wholesale cash offer: (ARV * 0.70) - 25000 - 10000.
+        4. Rate deal potential 1-10 (give 8-9 to motivated keywords like fixer, as-is, must sell, cash only).
+        5. Set "owner_name" to the seller's name if mentioned, otherwise "FSBO Seller".
+        6. Set "owner_email" to the exact Detected Owner Email.
+        7. Write a short, polite cold outreach email offering a fast, as-is cash purchase.
+
+        STRICT RULES:
+        - FORBIDDEN: Do NOT use the words "call", "phone", "text", or "speak". State clearly: "Please feel free to reply directly to this email if you would consider an as-is cash offer."
+        - Sign off as "Frank".
+
+        Return ONLY valid JSON list of objects with exact keys:
+        "address", "city", "owner_name", "owner_email", "estimated_arv", "offer_price", "deal_score", "ai_email_draft"
+        """
+
+        deals = ask_gemini(prompt)
+        for d in deals:
+            caught_email = (d.get("owner_email") or "").strip().lower()
+            if "@" not in caught_email:
+                continue
+
+            exists = supabase.table("leads").select("id").eq("owner_email", caught_email).execute().data
+            if exists:
+                continue
+
+            photo = get_property_photo(d["address"], d["city"])
+            supabase.table("leads").insert({
+                "address": d["address"],
+                "city": d["city"],
+                "owner_name": d.get("owner_name", "FSBO Seller"),
+                "owner_email": caught_email,
+                "estimated_arv": d["estimated_arv"],
+                "offer_price": d["offer_price"],
+                "deal_score": d.get("deal_score", 8),
+                "ai_email_draft": d["ai_email_draft"],
+                "image_url": photo,
+                "status": "Ready to Email"
+            }).execute()
+            added += 1
+
+    if added > 0:
+        log_activity(
+            "NEW_DEAL",
+            f"Caught {added} New FSBO Owners with Emails",
+            "Queued all new owners for immediate cash offer outreach."
+        )
+
+def create_and_send_contract_pdf(lead):
+    """Generates a filled Texas Purchase Contract PDF signed by Franklyn Kosisochukwu Okeke and emails it to the seller."""
+    to_email = (lead.get("owner_email") or "").strip()
+    if not GMAIL_USER or not GMAIL_PASS or "@" not in to_email:
+        return False
+
+    try:
+        pdf = FPDF()
+        pdf.add_page()
+        pdf.set_font("Helvetica", "B", 15)
+        pdf.cell(0, 10, "TEXAS RESIDENTIAL REAL ESTATE PURCHASE AGREEMENT", ln=True, align="C")
+        pdf.ln(5)
+
+        pdf.set_font("Helvetica", "", 11)
+        offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
+        today_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
+
+        contract_lines = [
+            f"Date: {today_str}",
+            f"1. PARTIES: {lead.get('owner_name', 'Property Owner')} (Seller) agrees to sell and convey to",
+            f"   {BUYER_LEGAL_NAME} and/or Assigns (Buyer) the real property described below.",
+            f"2. PROPERTY: {lead['address']}, {lead['city']}, Texas.",
+            f"3. PURCHASE PRICE: Total cash purchase price of {offer_amt} payable at closing.",
+            "4. CONDITION: Property is sold in its present AS-IS condition. Buyer covers standard title",
+            "   and escrow closing costs.",
+            "5. CLOSING & ESCROW: Closing shall occur within 14 days at an investor-friendly Texas",
+            "   title company (Alamo Title / Texas National Title). Buyer may assign this contract.",
+            "6. OPTION PERIOD: Buyer shall have a 10-day unrestricted inspection/option period.",
+            "",
+            "AGREED AND ACCEPTED:",
+            "",
+            "Seller Signature: ___________________________    Date: _______________",
+            f"Seller Printed Name: {lead.get('owner_name', 'Property Owner')}",
+            "",
+            f"Buyer Signature:  /s/ {BUYER_LEGAL_NAME}    Date: {today_str}",
+            f"Buyer Printed Name: {BUYER_LEGAL_NAME}"
+        ]
+
+        for line in contract_lines:
+            pdf.cell(0, 8, line, ln=True)
+
+        pdf_path = f"/tmp/Texas_Purchase_Agreement_{lead['id']}.pdf"
+        pdf.output(pdf_path)
+
+        msg = MIMEMultipart()
+        msg["Subject"] = f"Purchase Agreement Ready for Signature: {lead['address']}"
+        msg["From"] = f"{BUYER_LEGAL_NAME} - Texas Cash Acquisitions <{GMAIL_USER}>"
+        msg["To"] = to_email
+
+        body_text = f"""Hi {lead.get('owner_name', 'there')},
+
+Thank you for confirming your interest in our cash offer for {lead['address']}.
+
+Attached is the 1-page Texas Residential Purchase Agreement for {offer_amt} (as-is, zero repairs, all standard closing costs covered by us). Please sign and reply directly to this email with the signed copy so we can open escrow with the Texas title company right away.
+
+Best regards,
+{BUYER_LEGAL_NAME}
+Texas Cash Acquisitions"""
+        msg.attach(MIMEText(body_text, "plain"))
+
+        with open(pdf_path, "rb") as f:
+            part = MIMEApplication(f.read(), Name="Texas_Purchase_Agreement.pdf")
+            part["Content-Disposition"] = 'attachment; filename="Texas_Purchase_Agreement.pdf"'
+            msg.attach(part)
+
+        with smtplib.SMTP_SSL(SMTP_HOST, 465) as server:
+            server.login(GMAIL_USER, GMAIL_PASS)
+            server.send_message(msg)
+
+        return True
+    except Exception as e:
+        print("PDF Contract generation/email error:", e)
+        return False
+
+def check_seller_replies_and_advance():
+    """Checks Gmail inbox for homeowner replies; auto-sends PDF contract and advances to buyer blast if they agree."""
+    if not GMAIL_USER or not GMAIL_PASS:
+        return
+    try:
+        mail = imaplib.IMAP4_SSL(IMAP_HOST)
+        mail.login(GMAIL_USER, GMAIL_PASS)
+        mail.select("inbox")
+        status, messages = mail.search(None, "UNSEEN")
+        if status != "OK":
+            return
+
+        positive_words = ["yes", "interested", "agree", "accept", "contract", "deal", "okay", "sure", "send it", "let's do it"]
+
+        for num in messages[0].split()[-25:]:
+            _, msg_data = mail.fetch(num, "(RFC822)")
+            msg = py_email.message_from_bytes(msg_data[0][1])
+            sender_raw = msg.get("From", "")
+            sender_emails = extract_valid_emails(sender_raw)
+            if not sender_emails:
+                continue
+            sender_email = sender_emails[0]
+
+            matched = supabase.table("leads").select("*").eq("owner_email", sender_email).execute().data
+            if not matched:
+                continue
+
+            body_text = ""
+            if msg.is_multipart():
+                for part in msg.walk():
+                    if part.get_content_type() == "text/plain":
+                        body_text += part.get_payload(decode=True).decode(errors="ignore")
+            else:
+                body_text = msg.get_payload(decode=True).decode(errors="ignore")
+
+            reply_lower = body_text.lower()
+            lead = matched[0]
+
+            if any(word in reply_lower for word in positive_words):
+                pdf_sent = create_and_send_contract_pdf(lead)
+                supabase.table("leads").update({"status": "Under Contract"}).eq("id", lead["id"]).execute()
+                log_activity(
+                    "CONTRACT_PDF_SENT",
+                    f"Seller Agreed! PDF Contract Sent to {sender_email}",
+                    f"Property: {lead['address']} | PDF Attached: {pdf_sent}"
+                )
+            else:
+                supabase.table("leads").update({"status": "Negotiating"}).eq("id", lead["id"]).execute()
+                log_activity(
+                    "SELLER_REPLIED",
+                    f"New Reply from {sender_email} ({lead['address']})",
+                    f"Message: {body_text[:120]}..."
+                )
+        mail.logout()
+    except Exception as e:
+        print("IMAP reply check error:", e)
 
 def blast_under_contract_deals_to_buyers():
     """Automatically emails matching cash buyers when a deal is marked 'Under Contract'."""
@@ -376,7 +653,8 @@ We have an off-market Texas residential property locked under contract that matc
 Please reply directly to this email if you would like the walkthrough photos and assignment contract.
 
 Best regards,
-Frank - Texas Cash Acquisitions"""
+{BUYER_LEGAL_NAME}
+Texas Cash Acquisitions"""
 
             if send_cold_email(b_email, subject, body):
                 sent_count += 1
@@ -391,10 +669,13 @@ Frank - Texas Cash Acquisitions"""
             )
 
 if __name__ == "__main__":
+    cleanup_stale_leads()
     populate_texas_cash_buyers()
     process_manual_queue()
     fetch_and_email_texas_deals()
     process_outbound_queue()
+    send_follow_up_emails()
+    check_seller_replies_and_advance()
     blast_under_contract_deals_to_buyers()
 
 
