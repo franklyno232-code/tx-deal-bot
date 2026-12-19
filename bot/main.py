@@ -28,11 +28,6 @@ SKIPTRACE_API_KEY = os.environ.get("SKIPTRACE_API_KEY", "")
 BUYER_LEGAL_NAME = "Franklyn Kosisochukwu Okeke"
 DAILY_EMAIL_LIMIT = 25
 
-# Texas Open Data Portal Socrata Endpoints (Free Official County CAD Property Rolls)
-TX_CAD_ENDPOINTS = {
-    "Collin County": "https://texas.gov",
-}
-
 def dec(b64_str):
     return base64.b64decode(b64_str).decode("utf-8")
 
@@ -41,6 +36,12 @@ NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
 SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
 IMAP_HOST = dec("aW1hcC5nbWFpbC5jb20=")
 BING_SEARCH_RSS = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9")
+
+BROWSER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
 
 def ask_gemini(prompt):
     models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash"]
@@ -76,7 +77,8 @@ def extract_valid_emails(text):
         "craigslist.org", "example.com", "test.com", "sentry.io", "domain.com",
         "w3.org", "purl.org", "bing.com", "microsoft.com", "zillow.com",
         "realtor.com", "redfin.com", "har.com", "kw.com", "remax.com", "c21.com",
-        "exp.com", "coldwellbanker.com", "noreply", "support@", "info@texas.gov"
+        "exp.com", "coldwellbanker.com", "noreply", "support@", "info@texas.gov",
+        "duckduckgo.com", "privacy@"
     ]
     if GMAIL_USER:
         blocked_domains.append(GMAIL_USER.lower())
@@ -87,14 +89,7 @@ def extract_valid_emails(text):
             valid.append(clean)
     return valid
 
-BROWSER_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-}
-
 def _normalize_cad_owner_name(raw_name: str) -> tuple[str, bool]:
-    """Converts CAD 'SMITH JOHN A' into 'John Smith' for individuals, or cleans LLC/Trust names."""
     clean = re.sub(r"[^a-zA-Z0-9\s&]", " ", raw_name or "").strip()
     clean = re.sub(r"\s+", " ", clean)
     is_entity = any(
@@ -103,20 +98,13 @@ def _normalize_cad_owner_name(raw_name: str) -> tuple[str, bool]:
     )
     if is_entity:
         return clean, True
-
     parts = clean.split()
-    # County CAD rolls usually store individual names as LAST FIRST [MIDDLE]
     if len(parts) >= 2:
-        last_name = parts[0].title()
-        first_name = parts[1].title()
-        return f"{first_name} {last_name}", False
+        return f"{parts[1].title()} {parts[0].title()}", False
     return clean.title(), False
 
 def _search_public_web_for_emails(query: str) -> list[str]:
-    """Queries DuckDuckGo HTML (more scraper-friendly than Bing RSS) and Bing HTML fallback."""
     found_emails = []
-
-    # 1. Primary: DuckDuckGo HTML endpoint (no API key required)
     try:
         ddg_url = f"https://duckduckgo.com{urllib.parse.quote(query)}"
         res = requests.get(ddg_url, headers=BROWSER_HEADERS, timeout=12)
@@ -124,11 +112,8 @@ def _search_public_web_for_emails(query: str) -> list[str]:
             found_emails.extend(extract_valid_emails(res.text))
     except Exception as e:
         print("DDG search error:", e)
-
     if found_emails:
         return list(dict.fromkeys(found_emails))
-
-    # 2. Fallback: Bing web search HTML
     try:
         bing_url = f"https://bing.com{urllib.parse.quote(query)}"
         res = requests.get(bing_url, headers=BROWSER_HEADERS, timeout=12)
@@ -136,51 +121,73 @@ def _search_public_web_for_emails(query: str) -> list[str]:
             found_emails.extend(extract_valid_emails(res.text))
     except Exception as e:
         print("Bing fallback error:", e)
-
     return list(dict.fromkeys(found_emails))
 
 def enrich_owner_email_via_search(owner_name, city, address=""):
-    """Searches public web records, TX LLC directories, and property records for owner emails."""
     if not owner_name or len(owner_name.strip()) < 3:
         return ""
-    queries = [
-        f'"{owner_name}" "{city}" email',
-        f'"{owner_name}" Texas LLC owner contact email',
-    ]
-    if address:
-        queries.append(f'"{address}" "{owner_name}" email')
+    formatted_name, is_entity = _normalize_cad_owner_name(owner_name)
+    city_only = city.split(",")[0].strip()
+    queries = (
+        [f'"{formatted_name}" Texas email', f'"{formatted_name}" "{city_only}" "@"']
+        if is_entity
+        else [f'"{formatted_name}" "{city_only}" TX email']
+    )
+    if not is_entity and address:
+        queries.append(f'"{formatted_name}" "{" ".join(address.split()[:3])}" "@"')
     for q in queries:
         emails = _search_public_web_for_emails(q)
         if emails:
             return emails[0]
+        time.sleep(random.uniform(1.0, 1.6))
     return ""
 
-
-def fetch_texas_cad_absentee_owners(limit=30):
+def lookup_owner_email_by_address(address, city, owner_name=""):
+    formatted_name, _ = _normalize_cad_owner_name(owner_name)
+    if SKIPTRACE_API_KEY:
+        try:
+            res = requests.post(
+                "https://batchdata.com",
+                headers={"Authorization": f"Bearer {SKIPTRACE_API_KEY}", "Content-Type": "application/json"},
+                json={"requests": [{"propertyAddress": {"street": address, "city": city, "state": "TX"}}]},
+                timeout=15
+            ).json()
+            person = res.get("results", {}).get("persons", [{}])[0]
+            emails = person.get("emails", [])
+            api_name = person.get("name", {}).get("full", "")
+            api_email = emails[0].get("address", "") if emails else ""
+            if api_email:
+                return api_email.strip().lower(), (api_name or formatted_name).strip()
+        except Exception as e:
+            print("Skip-trace API lookup error:", e)
+    return enrich_owner_email_via_search(owner_name, city, address), formatted_name
+def fetch_texas_cad_absentee_owners(limit=40):
     """Fetches absentee-owner and LLC property leads from Collin, Dallas, Tarrant, and Harris County CAD APIs."""
     cad_leads = []
+    offset = random.randint(0, 3000)
     cad_sources = [
         (
             "Collin County",
             "Plano, TX",
-            "https://arcgis.com",
+            f"https://arcgis.com{offset}&resultRecordCount=150&f=json",
         ),
         (
             "Dallas County",
             "Dallas, TX",
-            "https://dallascityhall.com",
+            f"https://dallascityhall.com{offset}&resultRecordCount=150&f=json",
         ),
         (
             "Tarrant County",
             "Fort Worth, TX",
-            "https://tarrantcounty.com",
+            f"https://tarrantcounty.com{offset}&resultRecordCount=150&f=json",
         ),
         (
             "Harris County",
             "Houston, TX",
-            "https://hctx.net",
+            f"https://hctx.net{offset}&resultRecordCount=150&f=json",
         ),
     ]
+    random.shuffle(cad_sources)
 
     for county_name, default_city, endpoint_url in cad_sources:
         if len(cad_leads) >= limit:
@@ -218,7 +225,6 @@ def fetch_texas_cad_absentee_owners(limit=30):
 
                 if not situs and (str_num or str_name):
                     situs = f"{str_num} {str_name}".strip()
-
                 if not owner or not situs:
                     continue
 
@@ -228,8 +234,7 @@ def fetch_texas_cad_absentee_owners(limit=30):
                     continue
 
                 owner_email, resolved_name = lookup_owner_email_by_address(situs, city, owner)
-                # Only keep CAD leads when an actual email is found (or cap un-emailed leads to 3 max)
-                if "@" in owner_email or sum(1 for x in cad_leads if not x["owner_email"]) < 3:
+                if "@" in owner_email:
                     cad_leads.append({
                         "address": situs,
                         "city": city,
@@ -239,13 +244,12 @@ def fetch_texas_cad_absentee_owners(limit=30):
                     })
         except Exception as e:
             print(f"CAD fetch error ({county_name}):", e)
-        return cad_leads
-
+    return cad_leads
 
 def fetch_craigslist_fsbo():
-    """Fetches Texas FSBO listings with real seller emails (filtering out Craigslist relay addresses)."""
+    """Fetches Texas FSBO listings with real seller emails across Craigslist & public TX web FSBO searches."""
     tx_cities = [
-         ("houston", "Houston, TX"),
+        ("houston", "Houston, TX"),
         ("dallas", "Dallas, TX"),
         ("austin", "Austin, TX"),
         ("sanantonio", "San Antonio, TX"),
@@ -260,7 +264,7 @@ def fetch_craigslist_fsbo():
     fsbo_items = []
     agent_red_flags = ["realtor", "brokerage", "mls#", "trec", "licensed agent", "century 21", "keller williams", "re/max", "exp realty"]
 
-    for subdomain, city_label in tx_cities[:6]:
+    for subdomain, city_label in tx_cities[:8]:
         try:
             rss_url = f"https://{subdomain}.craigslist.org/search/reo?format=rss&purveyor=owner"
             res = requests.get(rss_url, headers=BROWSER_HEADERS, timeout=12)
@@ -268,7 +272,7 @@ def fetch_craigslist_fsbo():
                 continue
             root = ET.fromstring(res.text)
             items = [el for el in root.iter() if el.tag.endswith("item")]
-            for item in items[:20]:
+            for item in items[:25]:
                 title = next((c.text or "" for c in item if c.tag.endswith("title")), "")
                 link = next((c.text or "" for c in item if c.tag.endswith("link")), "")
                 desc = next((c.text or "" for c in item if c.tag.endswith("description")), "")
@@ -293,12 +297,12 @@ def fetch_craigslist_fsbo():
         except Exception as e:
             print(f"FSBO RSS error ({subdomain}):", e)
 
-    # Secondary public FSBO web search
     fsbo_queries = [
-
-   "for sale by owner house Texas @gmail.com OR @yahoo.com -realtor -agent",
-    "by owner fixer OR as is Houston OR Dallas OR Austin @gmail.com OR @yahoo.com",
-]
+        '"for sale by owner" house Texas "@gmail.com" OR "@yahoo.com" -realtor -agent',
+        '"by owner" fixer OR "as is" Houston OR Dallas OR Austin "@gmail.com" OR "@yahoo.com"',
+        '"for sale by owner" home Plano OR "Fort Worth" OR "San Antonio" "@gmail.com" OR "@hotmail.com" -realtor',
+        '"sell my house" OR "by owner" Texas "@gmail.com" OR "@yahoo.com" OR "@att.net" -realtor'
+    ]
     for q in fsbo_queries:
         emails_found = _search_public_web_for_emails(q)
         if emails_found:
@@ -306,7 +310,7 @@ def fetch_craigslist_fsbo():
                 ddg_url = f"https://duckduckgo.com{urllib.parse.quote(q)}"
                 res = requests.get(ddg_url, headers=BROWSER_HEADERS, timeout=12)
                 if res.status_code == 200:
-                    for em in emails_found[:8]:
+                    for em in emails_found[:10]:
                         if "craigslist.org" in em.lower():
                             continue
                         idx = res.text.find(em)
@@ -315,10 +319,43 @@ def fetch_craigslist_fsbo():
                             fsbo_items.append(
                                 f"City: Texas | Title: TX FSBO Owner Listing | URL: Public Web | Detected Owner Email: {em} | Notes: {snippet.strip()[:250]}"
                             )
-                        except Exception as e:
+            except Exception as e:
                 print("FSBO web snippet error:", e)
+        time.sleep(random.uniform(1.0, 1.8))
 
     return fsbo_items, len(fsbo_items)
+def build_satellite_url(lon, lat):
+    delta = 0.00045
+    bbox = f"{lon-delta},{lat-delta},{lon+delta},{lat+delta}"
+    return f"{ARCGIS_BASE}?bbox={bbox}&bboxSR=4326&size=600,300&imageSR=4326&format=jpg&f=image"
+
+def get_property_photo(address, city):
+    try:
+        q = urllib.parse.quote(f"{address}, {city}")
+        geo = requests.get(
+            f"{NOMINATIM_BASE}?q={q}&format=json&limit=1",
+            headers={"User-Agent": "TXDealBot/1.0"},
+            timeout=10
+        ).json()
+        if geo:
+            return build_satellite_url(float(geo[0]["lon"]), float(geo[0]["lat"]))
+    except Exception as e:
+        print("Geocode fallback:", e)
+    return build_satellite_url(-95.3698, 29.7604)
+
+def cleanup_stale_leads():
+    """Marks unreturned leads older than 30 days as Expired so they don't clog the queue."""
+    try:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        stale = supabase.table("leads").select("id").in_(
+            "status", ["Ready to Email", "Emailed (In Progress)", "Followed Up", "Verified TX Address", "FSBO Active Seller"]
+        ).lt("created_at", cutoff).execute().data
+        for s in stale:
+            supabase.table("leads").update({"status": "Expired / Off-Market"}).eq("id", s["id"]).execute()
+        if stale:
+            log_activity("CLEANUP", f"Archived {len(stale)} Stale Leads (>30 Days)", "Filtered out old listings to keep pipeline fresh.")
+    except Exception as e:
+        print("Cleanup error:", e)
 
 def process_manual_queue():
     pending = supabase.table("leads").select("*").eq("status", "Pending AI Review").execute().data
@@ -328,7 +365,7 @@ def process_manual_queue():
         crawled_snippet = ""
         if raw_input.strip().startswith("http"):
             try:
-                page_res = requests.get(raw_input.strip(), headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+                page_res = requests.get(raw_input.strip(), headers=BROWSER_HEADERS, timeout=10)
                 if page_res.status_code == 200:
                     page_emails = extract_valid_emails(page_res.text)
                     pre_detected.extend([e for e in page_emails if e not in pre_detected])
@@ -387,7 +424,7 @@ def process_manual_queue():
         )
 
 def fetch_and_email_texas_deals():
-    """Combines Texas CAD absentee/LLC owner records + Live TX FSBO listings to maximize real homeowner emails."""
+    """Combines Texas CAD absentee/LLC owner records + Live TX FSBO listings to bring in 20-30 real homeowner emails daily."""
     try:
         fsbo_items, _ = fetch_craigslist_fsbo()
     except Exception as e:
@@ -395,7 +432,7 @@ def fetch_and_email_texas_deals():
         fsbo_items = []
 
     try:
-        cad_items = fetch_texas_cad_absentee_owners(limit=30)
+        cad_items = fetch_texas_cad_absentee_owners(limit=40)
     except Exception as e:
         log_activity("SCAN_ERROR", "Texas CAD fetch failed", str(e))
         cad_items = []
@@ -403,14 +440,14 @@ def fetch_and_email_texas_deals():
     combined_sources = []
     if fsbo_items:
         combined_sources.append(
-            "LIVE TEXAS FSBO LISTINGS WITH OWNER EMAIL:\n" + "\n".join(str(item) for item in fsbo_items)
+            "LIVE TEXAS FSBO LISTINGS WITH OWNER EMAIL:\n" + "\n".join(str(item) for item in fsbo_items[:25])
         )
     if cad_items:
         cad_lines = [
             f"Source: {c.get('source', 'CAD')} | Address: {c.get('address', '')} | "
             f"City: {c.get('city', '')} | Owner: {c.get('owner_name', '')} | "
             f"Detected Owner Email: {c.get('owner_email', '')}"
-            for c in cad_items
+            for c in cad_items[:25]
         ]
         combined_sources.append("TEXAS COUNTY CAD ABSENTEE/LLC OWNERS:\n" + "\n".join(cad_lines))
 
@@ -443,7 +480,6 @@ def fetch_and_email_texas_deals():
 
     raw_response = ask_gemini(prompt)
 
-    # Safely parse JSON if ask_gemini returns a string or markdown-wrapped JSON
     if isinstance(raw_response, str):
         cleaned_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_response.strip())
         try:
@@ -462,31 +498,22 @@ def fetch_and_email_texas_deals():
     forbidden_pattern = re.compile(r"\b(call|phone|text|speak)\b", re.IGNORECASE)
 
     for d in deals:
-        if not isinstance(d, dict):
+        if not isinstance(d, dict) or added >= 30:
             continue
 
         caught_email = str(d.get("owner_email") or "").strip().lower()
         clean_addr = str(d.get("address") or "").strip()
         city = str(d.get("city") or "Texas").strip()
 
-        # Validate email format properly instead of just checking "@"
         has_valid_email = bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", caught_email))
         if not has_valid_email:
-            caught_email = ""
-
-        if not has_valid_email and len(clean_addr) < 8:
             continue
 
         try:
-            if has_valid_email:
-                exists = supabase.table("leads").select("id").eq("owner_email", caught_email).execute().data
-            else:
-                exists = supabase.table("leads").select("id").eq("address", clean_addr).execute().data
-
+            exists = supabase.table("leads").select("id").eq("owner_email", caught_email).execute().data
             if exists:
                 continue
 
-            # Ensure numeric ARV and recalculate offer deterministically in Python
             try:
                 estimated_arv = float(str(d.get("estimated_arv", 0)).replace("$", "").replace(",", ""))
             except ValueError:
@@ -494,24 +521,22 @@ def fetch_and_email_texas_deals():
 
             offer_price = max(0.0, round((estimated_arv * 0.70) - 35000, 2)) if estimated_arv > 0 else 0.0
 
-            # Enforce forbidden word rules on the AI draft
             email_draft = str(d.get("ai_email_draft") or "").strip()
             email_draft = forbidden_pattern.sub("reach out", email_draft)
 
-            lead_status = "Ready to Email" if has_valid_email else "Needs Owner Email"
             photo = get_property_photo(clean_addr, city)
 
             supabase.table("leads").insert({
                 "address": clean_addr,
                 "city": city,
                 "owner_name": str(d.get("owner_name") or "Property Owner").strip(),
-                "owner_email": caught_email if has_valid_email else None,
+                "owner_email": caught_email,
                 "estimated_arv": estimated_arv,
                 "offer_price": offer_price,
                 "deal_score": int(d.get("deal_score") or 8),
                 "ai_email_draft": email_draft,
                 "image_url": photo,
-                "status": lead_status,
+                "status": "Ready to Email",
                 "followup_stage": 0
             }).execute()
             added += 1
@@ -524,11 +549,11 @@ def fetch_and_email_texas_deals():
         log_activity(
             "NEW_DEAL",
             f"Caught {added} New TX Property Owners (CAD + FSBO)",
-            "Queued verified emails for 25/day outreach & listed CAD properties."
+            "Queued verified homeowner emails for daily outreach."
         )
 
 def populate_texas_cash_buyers():
-    """Maintains your existing working buyer pool without altering its current behavior."""
+    """Maintains your existing working buyer pool."""
     try:
         existing = supabase.table("cash_buyers").select("id").execute().data
         if len(existing) >= 8:
@@ -538,21 +563,67 @@ def populate_texas_cash_buyers():
             '"real estate investor" "cash buyer" Houston Dallas Austin "@gmail.com"'
         ]
         for q in tx_queries:
-            res = requests.get(f"{BING_SEARCH_RSS}{urllib.parse.quote(q)}&format=rss", headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-            if res.status_code == 200:
-                emails = extract_valid_emails(res.text)
-                for em in emails[:5]:
-                    dup = supabase.table("cash_buyers").select("id").eq("buyer_email", em).execute().data
-                    if not dup:
-                        supabase.table("cash_buyers").insert({
-                            "buyer_name": em.split("@")[0].replace(".", " ").title(),
-                            "buyer_email": em,
-                            "target_city": "Texas",
-                            "max_budget": 350000,
-                            "reputation_score": 85
-                        }).execute()
+            emails = _search_public_web_for_emails(q)
+            for em in emails[:5]:
+                dup = supabase.table("cash_buyers").select("id").eq("buyer_email", em).execute().data
+                if not dup:
+                    supabase.table("cash_buyers").insert({
+                        "buyer_name": em.split("@")[0].replace(".", " ").title(),
+                        "buyer_email": em,
+                        "target_city": "Texas",
+                        "max_budget": 350000,
+                        "reputation_score": 85
+                    }).execute()
     except Exception as e:
         print("Buyer populate error:", e)
+def generate_seller_contract_pdf(lead):
+    """Creates a downloadable Texas Residential Purchase Agreement PDF (with TX Property Code 5.0205 disclosure)."""
+    offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
+    today_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
+    pdf_path = f"/tmp/Seller_Purchase_Agreement_{lead['id']}.pdf"
+
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(0, 10, "TEXAS RESIDENTIAL REAL ESTATE PURCHASE & SALE AGREEMENT", ln=True, align="C")
+    pdf.ln(4)
+
+    pdf.set_font("Helvetica", "", 10)
+    lines = [
+        f"Effective Date: {today_str}",
+        f"1. PARTIES: {lead.get('owner_name', 'Property Owner')} ('Seller') agrees to sell and convey to",
+        f"   {BUYER_LEGAL_NAME} and/or Assigns ('Buyer') the real property described below.",
+        f"2. PROPERTY: {lead['address']}, {lead['city']}, State of Texas.",
+        f"3. PURCHASE PRICE: Total all-cash purchase price of {offer_amt} USD payable at closing.",
+        "4. AS-IS CONDITION: Property is sold in its present AS-IS, WHERE-IS condition without warranty.",
+        "   Seller is not required to perform any repairs or cleaning prior to closing.",
+        "5. CLOSING COSTS & TITLE: Buyer shall pay all standard title policy and escrow closing fees.",
+        "   Closing shall occur within 14 days at a licensed Texas title company.",
+        "6. OPTION PERIOD: Buyer shall have a 10-day unrestricted inspection/option period.",
+        "7. ASSIGNABILITY & TEXAS STATUTORY DISCLOSURE (TX Prop. Code Sec. 5.0205): Buyer may",
+        "   assign this contract to a third-party cash investor. Seller is hereby notified in writing",
+        "   that Buyer is acquiring an equitable interest in this contract and may assign that interest",
+        "   prior to closing for a profit.",
+        "",
+        "EXECUTED AND AGREED BY:",
+        "",
+        "Seller Signature: ___________________________    Date: _______________",
+        f"Seller Printed Name: {lead.get('owner_name', 'Property Owner')}",
+        "",
+        f"Buyer Signature:  /s/ {BUYER_LEGAL_NAME}    Date: {today_str}",
+        f"Buyer Printed Name: {BUYER_LEGAL_NAME}"
+    ]
+    for line in lines:
+        pdf.cell(0, 7, line, ln=True)
+
+    pdf.output(pdf_path)
+    return pdf_path
+
+def generate_buyer_assignment_pdf(lead, buyer_name="Cash Buyer / Assignee"):
+    """Creates a downloadable Texas Assignment of Real Estate Purchase Contract PDF with non-circumvention."""
+    offer_price = int(float(lead.get("offer_price") or 100000))
+    assignment_fee = 10000
+    total_buyer_price = offer_price + assignment_fee
     today_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
     pdf_path = f"/tmp/Buyer_Assignment_Agreement_{lead['id']}.pdf"
 
@@ -591,7 +662,7 @@ def populate_texas_cash_buyers():
     return pdf_path
 
 def sync_downloadable_contracts_to_db():
-    """Generates Base64 PDFs for Seller & Buyer contracts and saves them in Supabase so main.jsx can download them."""
+    """Generates Base64 PDFs for Seller & Buyer contracts and saves them in Supabase."""
     leads = supabase.table("leads").select("*").not_.in_("status", ["Pending AI Review", "Expired / Off-Market"]).execute().data
     for lead in leads:
         if lead.get("seller_pdf_b64") and lead.get("buyer_pdf_b64"):
@@ -609,6 +680,154 @@ def sync_downloadable_contracts_to_db():
             }).eq("id", lead["id"]).execute()
         except Exception as e:
             print(f"Contract sync error for lead {lead.get('id')}:", e)
+
+def send_cold_email(to_email, subject, body, pdf_path=None, pdf_name=None):
+    if not GMAIL_USER or not GMAIL_PASS or not to_email or "@" not in to_email:
+        return False
+    if any(x in to_email.lower() for x in ["example.com", "test.com", "none", "unknown"]):
+        return False
+    try:
+        msg = MIMEMultipart()
+        msg["Subject"] = subject
+        msg["From"] = f"{BUYER_LEGAL_NAME} - Texas Cash Acquisitions <{GMAIL_USER}>"
+        msg["To"] = to_email
+        msg.attach(MIMEText(body, "plain"))
+
+        if pdf_path and os.path.exists(pdf_path):
+            with open(pdf_path, "rb") as f:
+                part = MIMEApplication(f.read(), Name=pdf_name or "Contract.pdf")
+                part["Content-Disposition"] = f'attachment; filename="{pdf_name or "Contract.pdf"}"'
+                msg.attach(part)
+
+        with smtplib.SMTP_SSL(SMTP_HOST, 465) as server:
+            server.login(GMAIL_USER, GMAIL_PASS)
+            server.send_message(msg)
+        return True
+    except Exception as e:
+        print(f"Email failed for {to_email}: {e}")
+        return False
+
+def get_todays_sent_count():
+    """Counts how many outbound emails were sent in the last 24 hours to enforce the 25/day safety cap."""
+    try:
+        since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        logs = supabase.table("activity_logs").select("id").in_(
+            "event_type", ["OUTBOUND_EMAIL", "FOLLOWUP_EMAIL", "BUYER_OUTREACH"]
+        ).gte("created_at", since).execute().data
+        return len(logs)
+    except Exception:
+        return 0
+
+def process_outbound_queue():
+    """Sends initial cash offer emails to verified property owners up to the 25/day limit."""
+    sent_today = get_todays_sent_count()
+    remaining = max(0, DAILY_EMAIL_LIMIT - sent_today)
+    if remaining == 0:
+        log_activity("RATE_LIMIT", "Daily 25-Email Limit Reached", "Paused outbound queue for 24h to protect inbox reputation.")
+        return
+
+    ready = supabase.table("leads").select("*").eq("status", "Ready to Email").limit(remaining).execute().data
+    for lead in ready:
+        to_email = (lead.get("owner_email") or "").strip()
+        if "@" not in to_email:
+            continue
+
+        subject = f"Cash Offer Inquiry for {lead['address']} ({lead['city']})"
+        draft = lead.get("ai_email_draft") or (
+            f"Hi {lead.get('owner_name', 'there')},\n\n"
+            f"I am a direct Texas real estate investor looking to buy another property in {lead['city']}. "
+            f"Would you consider a fair, as-is cash offer of ${int(float(lead.get('offer_price') or 100000)):,} for {lead['address']} "
+            f"with zero realtor fees and all closing costs covered by us?\n\n"
+            f"Please feel free to reply directly to this email if you are open to seeing the numbers.\n\n"
+            f"Best regards,\nFrank"
+        )
+
+        if send_cold_email(to_email, subject, draft):
+            now_iso = datetime.now(timezone.utc).isoformat()
+            supabase.table("leads").update({
+                "status": "Emailed (In Progress)",
+                "followup_stage": 1,
+                "last_contacted_at": now_iso
+            }).eq("id", lead["id"]).execute()
+            log_activity("OUTBOUND_EMAIL", f"Initial Offer Sent to {lead['owner_name']}", f"{lead['address']} -> {to_email}")
+            time.sleep(random.uniform(4, 9))
+
+def send_follow_up_emails():
+    """Sends trust-building Day 3, Day 7, and Day 14 follow-ups to silent owners within the 25/day cap."""
+    sent_today = get_todays_sent_count()
+    remaining = max(0, DAILY_EMAIL_LIMIT - sent_today)
+    if remaining == 0:
+        return
+
+    now = datetime.now(timezone.utc)
+    active_leads = supabase.table("leads").select("*").in_(
+        "status", ["Emailed (In Progress)", "Followed Up"]
+    ).execute().data
+
+    sent_now = 0
+    for lead in active_leads:
+        if sent_now >= remaining:
+            break
+
+        stage = int(lead.get("followup_stage") or 1)
+        if stage >= 4:
+            continue
+
+        last_str = lead.get("last_contacted_at") or lead.get("created_at")
+        if not last_str:
+            continue
+
+        try:
+            last_dt = datetime.fromisoformat(last_str.replace("Z", "+00:00"))
+        except Exception:
+            continue
+
+        days_since = (now - last_dt).days
+        offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
+        owner_name = lead.get("owner_name", "there")
+        address = lead.get("address", "your property")
+
+        subject = ""
+        body = ""
+        if stage == 1 and days_since >= 3:
+            subject = f"Re: Cash Offer Inquiry for {address}"
+            body = (
+                f"Hi {owner_name},\n\n"
+                f"Just following up on my note from a few days ago regarding {address}. "
+                f"To be completely transparent about how we work: I am a direct Texas investor/acquisition specialist. "
+                f"We buy properties strictly AS-IS (you don't need to clean, repair, or pay any realtor commissions), "
+                f"and we close through an established Texas title company in 14 days.\n\n"
+                f"Even if our {offer_amt} estimate isn't quite what you had in mind, reply back with a number that works for you.\n\n"
+                f"Best,\nFrank"
+            )
+        elif stage == 2 and days_since >= 4:
+            subject = f"Quick question about {address}"
+            body = (
+                f"Hi {owner_name},\n\n"
+                f"I wanted to check in one more time on {address}. Many homeowners we work with in Texas appreciate "
+                f"avoiding months of showings, inspection repairs, and 6% agent fees.\n\n"
+                f"If you would like me to email over a simple 1-page Texas Purchase Agreement for {offer_amt} just so you can review "
+                f"the terms with zero obligation, simply reply 'Yes' to this email.\n\n"
+                f"Warm regards,\n{BUYER_LEGAL_NAME}\nTexas Cash Acquisitions"
+            )
+        elif stage == 3 and days_since >= 7:
+            subject = f"Closing my file for {address}"
+            body = (
+                f"Hi {owner_name},\n\n"
+                f"Since I haven't heard back, I'll assume now isn't the right time to sell {address} and will close out my file for now. "
+                f"If your plans change down the road and you ever want a fast, hassle-free cash closing, just reply to this thread.\n\n"
+                f"Wishing you all the best,\nFrank"
+            )
+
+        if subject and body and send_cold_email(lead["owner_email"], subject, body):
+            supabase.table("leads").update({
+                "status": "Followed Up",
+                "followup_stage": stage + 1,
+                "last_contacted_at": now.isoformat()
+            }).eq("id", lead["id"]).execute()
+            log_activity("FOLLOWUP_EMAIL", f"Sent Follow-Up #{stage} to {owner_name}", f"{address} -> {lead['owner_email']}")
+            sent_now += 1
+            time.sleep(random.uniform(4, 8))
 
 def create_and_send_contract_pdf(lead):
     """Emails the filled Texas Seller Purchase Agreement PDF directly to the agreeing homeowner."""
@@ -660,7 +879,6 @@ def check_inbox_replies_and_advance():
                 body_text = msg.get_payload(decode=True).decode(errors="ignore")
             reply_lower = body_text.lower()
 
-            # 1. Check if reply is from a Homeowner
             matched_seller = supabase.table("leads").select("*").eq("owner_email", sender_email).execute().data
             if matched_seller:
                 lead = matched_seller[0]
@@ -681,7 +899,6 @@ def check_inbox_replies_and_advance():
                     )
                 continue
 
-            # 2. Check if reply is from a Cash Buyer
             matched_buyer = supabase.table("cash_buyers").select("*").eq("buyer_email", sender_email).execute().data
             if matched_buyer:
                 buyer = matched_buyer[0]
@@ -773,6 +990,3 @@ if __name__ == "__main__":
     send_follow_up_emails()
     check_inbox_replies_and_advance()
     blast_under_contract_deals_to_buyers()
-
-
-
