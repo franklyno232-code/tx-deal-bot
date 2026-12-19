@@ -5,8 +5,110 @@ import { createClient } from '@supabase/supabase-js';
 const SUPABASE_URL = atob('aHR0cHM6Ly91a3d3YnFtdG15ZnJzdHh2em5sby5zdXBhYmFzZS5jbw==');
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVrd3dicW10bXlmcnN0eHZ6bmxvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczOTU3NTUsImV4cCI6MjExMjk3MTc1NX0.9C96extpA59i5jXAql8vRcHTUHVU8u38N1VYhS7Bszw';
 const GMAPS_BASE = atob('aHR0cHM6Ly93d3cuZ29vZ2xlLmNvbS9tYXBzL3NlYXJjaC8/YXBpPTEmcXVlcnk9');
+const BUYER_LEGAL_NAME = 'Franklyn Kosisochukwu Okeke';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// Auto-configure Progressive Web App (PWA) so user can tap "Add to Home Screen" as a standalone mobile app
+function setupMobileAppPWA() {
+  if (typeof document === 'undefined') return;
+
+  // 1. Mobile Web App Meta Tags
+  const metaTags = [
+    { name: 'apple-mobile-web-app-capable', content: 'yes' },
+    { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
+    { name: 'apple-mobile-web-app-title', content: 'TX Wholesale OS' },
+    { name: 'mobile-web-app-capable', content: 'yes' },
+    { name: 'theme-color', content: '#0f172a' }
+  ];
+  metaTags.forEach(({ name, content }) => {
+    if (!document.querySelector(`meta[name="${name}"]`)) {
+      const m = document.createElement('meta');
+      m.name = name;
+      m.content = content;
+      document.head.appendChild(m);
+    }
+  });
+
+  // 2. Dynamic SVG App Icon + Web Manifest
+  const svgIcon = `<svg xmlns="http://w3.org" viewBox="0 0 512 512"><rect width="512" height="512" rx="110" fill="#0f172a"/><path d="M256 110L100 240h45v160h85V295h52v105h85V240h45L256 110z" fill="#10b981"/><text x="256" y="468" font-family="Arial,sans-serif" font-size="54" font-weight="bold" fill="#f8fafc" text-anchor="middle">TX AI</text></svg>`;
+  const iconUrl = 'data:image/svg+xml;base64,' + btoa(svgIcon);
+
+  if (!document.querySelector('link[rel="apple-touch-icon"]')) {
+    const appleIcon = document.createElement('link');
+    appleIcon.rel = 'apple-touch-icon';
+    appleIcon.href = iconUrl;
+    document.head.appendChild(appleIcon);
+  }
+
+  if (!document.querySelector('link[rel="manifest"]')) {
+    const manifest = {
+      name: 'TX AI Wholesale OS',
+      short_name: 'TX Wholesale',
+      start_url: window.location.pathname || '/',
+      display: 'standalone',
+      background_color: '#0f172a',
+      theme_color: '#0f172a',
+      icons: [{ src: iconUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' }]
+    };
+    const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+    const link = document.createElement('link');
+    link.rel = 'manifest';
+    link.href = URL.createObjectURL(blob);
+    document.head.appendChild(link);
+  }
+
+  // 3. Lightweight Inline Service Worker for Android Chrome Install Prompt
+  if ('serviceWorker' in navigator) {
+    const swCode = `self.addEventListener('fetch', e => {});`;
+    const swBlob = new Blob([swCode], { type: 'application/javascript' });
+    navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
+  }
+}
+
+// Fallback pure-JS real PDF generator if backend base64 PDF hasn't synced yet
+function buildInstantPdfBlob(title, lines) {
+  const esc = s => String(s).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  let contentStream = `BT /F1 13 Tf 40 750 Td (${esc(title)}) Tj /F1 10 Tf 0 -24 Td `;
+  lines.forEach(line => {
+    contentStream += `(${esc(line)}) Tj 0 -15 Td `;
+  });
+  contentStream += 'ET';
+
+  const objects = [
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj',
+    `4 0 obj << /Length ${contentStream.length} >> stream\n${contentStream}\nendstream endobj`,
+    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj'
+  ];
+
+  let pdf = '%PDF-1.4\n';
+  const offsets =;
+  objects.forEach(obj => {
+    offsets.push(pdf.length);
+    pdf += obj + '\n';
+  });
+  const xrefPos = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  offsets.slice(1).forEach(off => {
+    pdf += String(off).padStart(10, '0') + ' 00000 n \n';
+  });
+  pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
+  return new Blob([pdf], { type: 'application/pdf' });
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+setupMobileAppPWA();
 
 function App() {
   const [session, setSession] = useState(null);
@@ -18,8 +120,19 @@ function App() {
   const [logs, setLogs] = useState([]);
   const [manualInput, setManualInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [isInstalled, setIsInstalled] = useState(false);
 
   useEffect(() => {
+    if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone) {
+      setIsInstalled(true);
+    }
+    const handleBeforeInstall = e => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       if (session) loadAllData();
@@ -28,8 +141,27 @@ function App() {
       setSession(session);
       if (session) loadAllData();
     });
-    return () => subscription.unsubscribe();
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      subscription.unsubscribe();
+    };
   }, []);
+
+  async function installToHomeScreen() {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') setIsInstalled(true);
+      setDeferredPrompt(null);
+    } else {
+      alert(
+        'To install TX Wholesale OS as an app:\n\n' +
+        '• iPhone (Safari): Tap the Share icon (square with arrow) at the bottom -> scroll down -> tap "Add to Home Screen".\n\n' +
+        '• Android (Chrome): Tap the 3 dots (⋮) at top right -> tap "Add to Home Screen" or "Install App".'
+      );
+    }
+  }
 
   async function loadAllData() {
     const { data: leadsData } = await supabase
@@ -47,12 +179,19 @@ function App() {
       .from('activity_logs')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(30);
+      .limit(50);
 
     if (leadsData) setLeads(leadsData);
     if (buyersData) setBuyers(buyersData);
     if (logsData) setLogs(logsData);
   }
+
+  // Count outbound emails sent in the last 24h against the 25/day limit
+  const sentLast24h = logs.filter(l => {
+    const isOutbound = ['OUTBOUND_EMAIL', 'FOLLOWUP_EMAIL', 'FOLLOW_UP_SENT', 'BUYER_OUTREACH'].includes(l.event_type);
+    if (!isOutbound || !l.created_at) return false;
+    return (Date.now() - new Date(l.created_at).getTime()) < 24 * 60 * 60 * 1000;
+  }).length;
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -67,17 +206,18 @@ function App() {
     await supabase.from('leads').insert({
       address: manualInput.trim(),
       city: 'Texas (Queued)',
-      status: 'Pending AI Review'
+      status: 'Pending AI Review',
+      followup_stage: 0
     });
     setManualInput('');
     await loadAllData();
     setLoading(false);
-    alert('Queued! Run "Run Texas AI Deal Bot" in Actions or wait for next auto-scan.');
+    alert('Queued! Run your bot or wait for next auto-scan to extract CAD/owner details & generate PDFs.');
   }
 
   async function queueOwnerEmail(lead) {
     const targetEmail = prompt(
-      'Enter Owner or Craigslist/Listing Reply Email for ' + lead.address + ':',
+      'Enter Owner or Listing Reply Email for ' + lead.address + ':',
       lead.owner_email || ''
     );
     if (!targetEmail || !targetEmail.includes('@')) return;
@@ -92,7 +232,7 @@ function App() {
       details: 'Recipient: ' + targetEmail.trim()
     });
     await loadAllData();
-    alert('Saved! Bot will automatically email ' + targetEmail + ' and log it in Activity.');
+    alert('Saved! Bot will email ' + targetEmail + ' within the 25/day safe limit and run Day 3/7/14 follow-ups.');
   }
 
   async function updateDealStage(lead, newStage) {
@@ -103,6 +243,107 @@ function App() {
       details: 'Offer: $' + (lead.offer_price || 'TBD') + ' | Assignment Fee: $10,000'
     });
     await loadAllData();
+  }
+
+  // Download Real Seller Purchase Agreement PDF (from backend Base64 or instant client PDF)
+  function downloadSellerContractPDF(lead) {
+    const safeAddr = (lead.address || 'Property').replace(/[^a-zA-Z0-9]/g, '_').slice(0, 25);
+    const filename = `Seller_Purchase_Agreement_${safeAddr}.pdf`;
+
+    if (lead.seller_pdf_b64) {
+      const byteChars = atob(lead.seller_pdf_b64);
+      const byteNums = new Array(byteChars.length);
+      for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
+      const blob = new Blob([new Uint8Array(byteNums)], { type: 'application/pdf' });
+      triggerBlobDownload(blob, filename);
+      return;
+    }
+
+    const offerAmt = `$${Number(lead.offer_price || 100000).toLocaleString()}`;
+    const todayStr = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    const lines = [
+      `Date: ${todayStr}`,
+      `1. SELLER: ${lead.owner_name || 'Property Owner'}`,
+      `2. BUYER: ${BUYER_LEGAL_NAME} and/or Assigns`,
+      `3. PROPERTY: ${lead.address}, ${lead.city}, Texas`,
+      `4. CASH PURCHASE PRICE: ${offerAmt} USD payable at closing.`,
+      `5. CONDITION: Sold strictly AS-IS. Buyer pays all standard title & escrow fees.`,
+      `6. CLOSING: Within 14 days at a licensed Texas Title Company (10-day option period).`,
+      `7. TX PROP. CODE SEC. 5.0205 DISCLOSURE: Buyer is acquiring an equitable interest`,
+      `   in this contract and may assign this agreement to a cash investor prior to closing.`,
+      ``,
+      `Seller Signature: _________________________   Date: ______________`,
+      `Buyer Signature:  /s/ ${BUYER_LEGAL_NAME}   Date: ${todayStr}`
+    ];
+    const blob = buildInstantPdfBlob('TEXAS RESIDENTIAL REAL ESTATE PURCHASE AGREEMENT', lines);
+    triggerBlobDownload(blob, filename);
+  }
+
+  // Download Real Buyer Assignment Agreement PDF (with $10k fee & non-circumvention)
+  function downloadBuyerContractPDF(lead) {
+    const safeAddr = (lead.address || 'Property').replace(/[^a-zA-Z0-9]/g, '_').slice(0, 25);
+    const filename = `Buyer_Assignment_Contract_${safeAddr}.pdf`;
+
+    if (lead.buyer_pdf_b64) {
+      const byteChars = atob(lead.buyer_pdf_b64);
+      const byteNums = new Array(byteChars.length);
+      for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
+      const blob = new Blob([new Uint8Array(byteNums)], { type: 'application/pdf' });
+      triggerBlobDownload(blob, filename);
+      updateDealStage(lead, 'Contract Generated');
+      return;
+    }
+
+    const offerPrice = Number(lead.offer_price || 100000);
+    const fee = 10000;
+    const totalBuyerPrice = offerPrice + fee;
+    const todayStr = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    const lines = [
+      `Date: ${todayStr}`,
+      `1. ASSIGNOR: ${BUYER_LEGAL_NAME}`,
+      `2. ASSIGNEE (END CASH BUYER): ____________________________________`,
+      `3. PROPERTY: ${lead.address}, ${lead.city}, Texas`,
+      `4. TOTAL WHOLESALE PRICE: $${totalBuyerPrice.toLocaleString()} ($${offerPrice.toLocaleString()} + $${fee.toLocaleString()} Assignment Fee)`,
+      `5. EARNEST MONEY: $3,000 non-refundable earnest money deposited within 24 hours.`,
+      `6. NON-CIRCUMVENTION: Assignee shall NOT contact Seller directly for 12 months.`,
+      `   Breach incurs liquidated damages of $${fee.toLocaleString()} plus legal fees.`,
+      ``,
+      `Assignor Signature: /s/ ${BUYER_LEGAL_NAME}   Date: ${todayStr}`,
+      `Assignee Signature: _________________________   Date: ______________`
+    ];
+    const blob = buildInstantPdfBlob('TEXAS ASSIGNMENT OF REAL ESTATE PURCHASE CONTRACT', lines);
+    triggerBlobDownload(blob, filename);
+    updateDealStage(lead, 'Contract Generated');
+  }
+
+  // Trust-Builder for Skeptical Homeowners
+  function sendSellerTrustProof(lead) {
+    const offerAmt = `$${Number(lead.offer_price || 100000).toLocaleString()}`;
+    const trustText = [
+      `Hi ${lead.owner_name || 'there'},`,
+      '',
+      `To answer your question transparently about how our closing works for ${lead.address}:`,
+      `1. Direct Cash Acquisition: I am a Texas real estate investor/acquisition specialist (${BUYER_LEGAL_NAME}). I buy directly for cash or alongside my vetted Texas investment partners.`,
+      `2. Zero Cost to You: You pay $0 in realtor commissions, $0 in repairs (we buy strictly AS-IS), and we cover standard title & escrow closing fees.`,
+      `3. 100% Title Company Protection: You never sign over your deed until the licensed Texas Title Company wires your ${offerAmt} directly to your bank account at closing.`,
+      '',
+      `Reply "Yes" if you would like me to send the 1-page Texas Purchase Agreement for your review.`,
+      '',
+      `Best regards,`,
+      `${BUYER_LEGAL_NAME}`,
+      `Texas Cash Acquisitions`
+    ].join('\n');
+
+    navigator.clipboard.writeText(trustText);
+    if (lead.owner_email && lead.owner_email.includes('@')) {
+      const subj = encodeURIComponent(`How Our Texas Title Escrow Protects You - ${lead.address}`);
+    navigator.clipboard.writeText(trustText);
+    if (lead.owner_email && lead.owner_email.includes('@')) {
+      const subj = encodeURIComponent(`How Our Texas Title Escrow Protects You - ${lead.address}`);
+      window.open(`mailto:${lead.owner_email}?subject=${subj}&body=${encodeURIComponent(trustText)}`, '_blank');
+    } else {
+      alert('Seller Trust & Title Escrow Breakdown copied to clipboard!');
+    }
   }
 
   async function rateBuyer(buyer) {
@@ -131,8 +372,9 @@ function App() {
     });
     await loadAllData();
   }
-function pitchBuyer(buyer) {
-    const topDeal = leads[0];
+
+  function pitchBuyer(buyer, specificDeal = null) {
+    const topDeal = specificDeal || leads[0];
     if (!topDeal) {
       alert('No deals available yet to pitch.');
       return;
@@ -141,21 +383,21 @@ function pitchBuyer(buyer) {
     const pitchText = [
       `Hi ${buyer.buyer_name} Acquisitions Team,`,
       '',
-      `We have an off-market Texas wholesale deal matching your ${buyer.target_city} criteria:`,
+      `We have an off-market Texas wholesale deal locked up matching your ${buyer.target_city} criteria:`,
       `• Property: ${topDeal.address} (${topDeal.city})`,
       `• Estimated ARV: $${topDeal.estimated_arv || 'TBD'}`,
-      `• Wholesale Cash Price: $${buyerPrice}`,
-      `• Terms: As-is cash purchase, fast close via Texas title company.`,
+      `• Wholesale Cash Price: $${buyerPrice.toLocaleString()}`,
+      `• Terms: As-is cash purchase, fast 14-day close via Texas title company.`,
       '',
-      'Please reply directly to this email if you would like the full walkthrough details and contract.',
+      'Reply "Send" directly to this email and we will send over the Assignment Contract and title info.',
       '',
       'Best regards,',
-      'Frank - Texas Cash Acquisitions'
+      `${BUYER_LEGAL_NAME} - Texas Cash Acquisitions`
     ].join('\n');
 
     navigator.clipboard.writeText(pitchText);
     if (buyer.buyer_email && buyer.buyer_email.includes('@')) {
-      const subject = encodeURIComponent(`Off-Market Cash Deal: ${topDeal.address}`);
+      const subject = encodeURIComponent(`Off-Market Cash Deal: ${topDeal.address} ($${buyerPrice.toLocaleString()})`);
       const body = encodeURIComponent(pitchText);
       window.open(`mailto:${buyer.buyer_email}?subject=${subject}&body=${body}`, '_blank');
     } else {
@@ -168,31 +410,33 @@ function pitchBuyer(buyer) {
     window.open(GMAPS_BASE + q, '_blank');
   }
 
-  function generateContract(lead) {
-    const buyerPrice = (Number(lead.offer_price) || 100000) + 10000;
-    const mapsLink = GMAPS_BASE + encodeURIComponent(lead.address + ', ' + lead.city);
-    const contractText = [
-      'TEXAS REAL ESTATE WHOLESALE ASSIGNMENT CONTRACT',
-      '--------------------------------------------------',
-      'Property Address: ' + lead.address + ', ' + lead.city,
-      'Google Maps Pin: ' + mapsLink,
-      'Seller Name: ' + (lead.owner_name || 'Property Owner'),
-      'Assignor (Wholesaler): Frank',
-      'Original Purchase Price: $' + (lead.offer_price || 'TBD'),
-      'Assignment Fee: $10,000.00',
-      'Total Cash Buyer Price: $' + buyerPrice,
-      'Closing Agent: Texas Investor-Friendly Title Company (Alamo / Texas National Title)',
-      'Terms: Sold AS-IS, 14-day cash close, $1,000 non-refundable earnest money deposit.',
-      '--------------------------------------------------'
-    ].join('\n');
-    navigator.clipboard.writeText(contractText);
-    updateDealStage(lead, 'Contract Generated');
-    alert('Contract + Google Maps Pin copied! Stage updated to Contract Generated.');
+  function emailTitleCompany(lead) {
+    downloadBuyerContractPDF(lead);
+    const titleEmail = prompt(
+      'Enter Texas Title Company Escrow Officer Email (e.g., closing@alamotitle.com):',
+      ''
+    );
+    if (titleEmail && titleEmail.includes('@')) {
+      const subject = encodeURIComponent(`New Wholesale Assignment Contract: ${lead.address}`);
+      const body = encodeURIComponent(
+        `Hi Escrow Team,\n\nPlease open title and escrow for our Texas wholesale assignment on ${lead.address}, ${lead.city}.\n\nSeller Email: ${lead.owner_email || 'See attached PDF'}\nPurchase Price: $${lead.offer_price}\nAssignment Fee: $10,000\n\nBoth PDF contracts have been downloaded to my device and can be attached immediately. Please reply with wiring and earnest money instructions.\n\nBest regards,\n${BUYER_LEGAL_NAME}`
+      );
+      window.open(`mailto:${titleEmail.trim()}?subject=${subject}&body=${body}`, '_blank');
+    }
+  }
+
+  function getFollowUpLabel(stage) {
+    const s = Number(stage || 0);
+    if (s === 0) return '⏳ Queued (Initial)';
+    if (s === 1) return '📨 Touch 1 Sent (Day 3 Next)';
+    if (s === 2) return '🛡️ Touch 2 Sent (Day 7 Next)';
+    if (s === 3) return '📋 Touch 3 Sent (Day 14 Next)';
+    return '✅ Full 4-Touch Sequence Done';
   }
 
   if (!session) {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', padding: '16px' }}>
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', padding: '16px', background: '#0f172a', color: '#fff' }}>
         <form onSubmit={handleLogin} style={{ background: '#1e293b', padding: '24px', borderRadius: '12px', width: '100%', maxWidth: '360px' }}>
           <h2 style={{ marginTop: 0 }}>TX AI Deal Portal</h2>
           <input
@@ -220,25 +464,37 @@ function pitchBuyer(buyer) {
   }
 
   return (
-    <div style={{ maxWidth: '900px', margin: '0 auto', padding: '16px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-        <h2 style={{ margin: 0, fontSize: '18px' }}>TX AI Wholesale OS</h2>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button onClick={loadAllData} style={{ padding: '6px 12px', background: '#334155', color: '#fff', border: 'none', borderRadius: '6px' }}>
+    <div style={{ maxWidth: '900px', margin: '0 auto', padding: '16px', fontFamily: 'system-ui, -apple-system, sans-serif', color: '#f8fafc' }}>
+      {/* Header + Home Screen App Installer */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+        <div>
+          <h2 style={{ margin: 0, fontSize: '18px' }}>TX AI Wholesale OS</h2>
+          <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+            Daily Outreach Cap: <strong style={{ color: sentLast24h >= 25 ? '#f87171' : '#34d399' }}>{sentLast24h}/25 emails</strong> sent (24h)
+          </span>
+        </div>
+        <div style={{ display: 'flex', gap: '6px' }}>
+          {!isInstalled && (
+            <button onClick={installToHomeScreen} style={{ padding: '6px 10px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}>
+              📲 Add to Home Screen
+            </button>
+          )}
+          <button onClick={loadAllData} style={{ padding: '6px 10px', background: '#334155', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px' }}>
             Refresh
           </button>
-          <button onClick={() => supabase.auth.signOut()} style={{ padding: '6px 12px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '6px' }}>
+          <button onClick={() => supabase.auth.signOut()} style={{ padding: '6px 10px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px' }}>
             Logout
           </button>
         </div>
       </div>
 
+      {/* Navigation Tabs */}
       <div style={{ display: 'flex', gap: '6px', marginBottom: '16px' }}>
         <button
           onClick={() => setTab('deals')}
           style={{ flex: 1, padding: '10px 6px', background: tab === 'deals' ? '#10b981' : '#1e293b', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', fontSize: '13px' }}
         >
-          Deals ({leads.length})
+          Owners / Deals ({leads.length})
         </button>
         <button
           onClick={() => setTab('buyers')}
@@ -259,10 +515,10 @@ function pitchBuyer(buyer) {
           <form onSubmit={addManualLead} style={{ display: 'flex', gap: '8px', marginBottom: '20px' }}>
             <input
               type="text"
-              placeholder="Paste Zillow/Craigslist URL or Texas address..."
+              placeholder="Paste Texas address, CAD owner name, or FSBO URL..."
               value={manualInput}
               onChange={e => setManualInput(e.target.value)}
-              style={{ flex: 1, padding: '12px', borderRadius: '8px', border: 'none' }}
+              style={{ flex: 1, padding: '12px', borderRadius: '8px', border: 'none', background: '#1e293b', color: '#fff' }}
             />
             <button type="submit" disabled={loading} style={{ padding: '12px 16px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold' }}>
               {loading ? '...' : 'Scan'}
@@ -285,28 +541,34 @@ function pitchBuyer(buyer) {
                     </span>
                   </div>
                 )}
+
                 <div style={{ padding: '16px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <strong>{lead.address} ({lead.city})</strong>
                     <span style={{ background: '#065f46', padding: '3px 10px', borderRadius: '999px', fontSize: '12px' }}>
-                      Score: {lead.deal_score || 7}/10 • {lead.status}
+                      Score: {lead.deal_score || 8}/10 • {lead.status}
                     </span>
                   </div>
 
-                  <div style={{ margin: '8px 0', fontSize: '13px' }}>
+                  {/* Owner & Follow-Up Stage Info */}
+                  <div style={{ margin: '8px 0', fontSize: '13px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
                     {lead.owner_email ? (
-                      <span style={{ color: '#34d399', fontWeight: 'bold' }}>✅ Owner Email Caught: {lead.owner_email}</span>
+                      <span style={{ color: '#34d399', fontWeight: 'bold' }}>✅ {lead.owner_name || 'Owner'}: {lead.owner_email}</span>
                     ) : (
-                      <span style={{ color: '#fbbf24' }}>⚠️ No Email Yet — Tap "Set Email" to add</span>
+                      <span style={{ color: '#fbbf24' }}>⚠️ No Email Yet — Tap "Set Email"</span>
                     )}
+                    <span style={{ background: '#0f172a', color: '#38bdf8', padding: '2px 8px', borderRadius: '6px', fontSize: '11px' }}>
+                      {getFollowUpLabel(lead.followup_stage)}
+                    </span>
                   </div>
 
                   <p style={{ margin: '6px 0 10px', color: '#94a3b8', fontSize: '14px' }}>
-                    ARV: <strong>${lead.estimated_arv || '—'}</strong> | Offer: <strong style={{ color: '#34d399' }}>${lead.offer_price || '—'}</strong>
+                    ARV: <strong>${lead.estimated_arv || '—'}</strong> | Offer: <strong style={{ color: '#34d399' }}>${lead.offer_price || '—'}</strong> | Buyer Price: <strong style={{ color: '#60a5fa' }}>${(Number(lead.offer_price || 100000) + 10000).toLocaleString()}</strong>
                   </p>
 
+                  {/* Pipeline Stage Buttons */}
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
-                    {['Negotiating', 'Under Contract', 'Buyer Locked'].map(stage => (
+                    {['Negotiating', 'Under Contract', 'Pitched to Buyers', 'Assigned / Closing'].map(stage => (
                       <button
                         key={stage}
                         onClick={() => updateDealStage(lead, stage)}
@@ -318,29 +580,46 @@ function pitchBuyer(buyer) {
                   </div>
 
                   {lead.ai_email_draft && (
-                    <pre style={{ whiteSpace: 'pre-wrap', background: '#0f172a', padding: '10px', borderRadius: '8px', fontSize: '13px', color: '#cbd5e1', marginBottom: '10px' }}>
+                    <pre style={{ whiteSpace: 'pre-wrap', background: '#0f172a', padding: '10px', borderRadius: '8px', fontSize: '13px', color: '#cbd5e1', marginBottom: '12px' }}>
                       {lead.ai_email_draft}
                     </pre>
                   )}
 
+                  {/* Downloadable Contract PDFs Row */}
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                    <button
+                      onClick={() => downloadSellerContractPDF(lead)}
+                      style={{ flex: 1, minWidth: '160px', padding: '9px 12px', background: '#7c3aed', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
+                    >
+                      📄 Download Owner Purchase PDF
+                    </button>
+                    <button
+                      onClick={() => downloadBuyerContractPDF(lead)}
+                      style={{ flex: 1, minWidth: '160px', padding: '9px 12px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
+                    >
+                      📄 Download Buyer Assignment PDF
+                    </button>
+                  </div>
+
+                  {/* Outreach & Trust Action Row */}
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     <button
                       onClick={() => queueOwnerEmail(lead)}
-                                   style={{ padding: '8px 12px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '13px', fontWeight: 'bold' }}
+                      style={{ padding: '8px 12px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
                     >
                       Set Email & Auto-Send
                     </button>
                     <button
-                      onClick={() => openGoogleMaps(lead)}
-                      style={{ padding: '8px 12px', background: '#475569', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '13px', fontWeight: 'bold' }}
+                      onClick={() => sendSellerTrustProof(lead)}
+                      style={{ padding: '8px 12px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
                     >
-                      Google Maps
+                      🛡️ Send Seller Trust Proof
                     </button>
                     <button
-                      onClick={() => generateContract(lead)}
-                      style={{ padding: '8px 12px', background: '#8b5cf6', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '13px', fontWeight: 'bold' }}
+                      onClick={() => emailTitleCompany(lead)}
+                      style={{ padding: '8px 12px', background: '#059669', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
                     >
-                      1-Click Contract ($10k)
+                      Email Title Co.
                     </button>
                   </div>
                 </div>
@@ -419,6 +698,6 @@ function pitchBuyer(buyer) {
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(<App />);
-           
 
-                        
+                  
+      
