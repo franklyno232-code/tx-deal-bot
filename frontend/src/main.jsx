@@ -65,7 +65,6 @@ function setupMobileAppPWA() {
     navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
   }
 }
-
 // Fallback pure-JS real PDF generator if backend base64 PDF hasn't synced yet
 function buildInstantPdfBlob(title, lines) {
   const esc = s => String(s).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
