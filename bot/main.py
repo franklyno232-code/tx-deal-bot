@@ -144,7 +144,7 @@ def _search_public_web_for_emails(query: str) -> list[str]:
 
 def enrich_owner_email_via_search(owner_name, city, address=""):
     """Searches public web records, TX LLC directories, and property records for owner emails."""
-    if not owner_name or len(owner_name.strip()) = 15:
+    if not owner_name or len(owner_name.strip()) == 15:
                     break
                 owner = ""
                 situs = ""
