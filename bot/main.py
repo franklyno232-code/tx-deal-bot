@@ -581,7 +581,17 @@ def fetch_and_email_texas_deals():
         supabase.table("leads").insert({
             "address": d["address"],
             "city": d["city"],
-            "owner_name": d.get("owner_name",
+            "owner_name": d.get("owner_name", "Property Owner"),
+            "owner_email": caught_email,
+            "estimated_arv": d["estimated_arv"],
+            "offer_price": d["offer_price"],
+            "deal_score": d.get("deal_score", 8),
+            "ai_email_draft": d["ai_email_draft"],
+            "image_url": photo,
+            "status": "Ready to Email",
+            "followup_stage": 0
+        }).execute()
+        added += 1
 
 photo = get_property_photo(d["address"], d["city"]) supabase.table(
 
