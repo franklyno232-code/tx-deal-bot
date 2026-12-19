@@ -298,10 +298,15 @@ def fetch_craigslist_fsbo():
         '"for sale by owner" house Texas "@gmail.com" OR "@yahoo.com" -realtor -agent',
         '"by owner" fixer OR "as is" Houston OR Dallas OR Austin "@gmail.com" OR "@yahoo.com"'
     ]
+        fsbo_queries = [
+        '"for sale by owner" house Texas "@gmail.com" OR "@yahoo.com" -realtor -agent',
+        '"by owner" fixer OR "as is" Houston OR Dallas OR Austin "@gmail.com" OR "@yahoo.com"'
+    ]
     for q in fsbo_queries:
         emails_found = _search_public_web_for_emails(q)
         if emails_found:
             # Fetch full search page snippets to pair titles/cities with detected emails
+            try:
                 ddg_url = f"https://duckduckgo.com{urllib.parse.quote(q)}"
                 res = requests.get(ddg_url, headers=BROWSER_HEADERS, timeout=12)
                 if res.status_code == 200:
@@ -310,12 +315,13 @@ def fetch_craigslist_fsbo():
                             continue
                         idx = res.text.find(em)
                         snippet = re.sub(r"<[^>]+>", " ", res.text[max(0, idx - 250):idx + 250]) if idx != -1 else ""
-                                             if not any(flag in snippet.lower() for flag in agent_red_flags):
+                        if not any(flag in snippet.lower() for flag in agent_red_flags):
                             fsbo_items.append(
                                 f"City: Texas | Title: TX FSBO Owner Listing | URL: Public Web | Detected Owner Email: {em} | Notes: {snippet.strip()[:250]}"
                             )
             except Exception as e:
                 print("FSBO web snippet error:", e)
+
     return fsbo_items, len(fsbo_items)
 
 def process_manual_queue():
