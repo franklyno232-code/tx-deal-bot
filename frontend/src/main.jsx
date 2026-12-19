@@ -83,7 +83,7 @@ function buildInstantPdfBlob(title, lines) {
   ];
 
   let pdf = '%PDF-1.4\n';
-  const offsets =;
+const offsets = new Array(1).fill(0);
   objects.forEach(obj => {
     offsets.push(pdf.length);
     pdf += obj + '\n';
