@@ -285,28 +285,29 @@ def fetch_craigslist_fsbo():
                             emails = [e for e in extract_valid_emails(detail.text) if "craigslist.org" not in e.lower()]
                     except Exception:
                         pass
+# ... your Craigslist RSS fetch code ...
+    if emails:
+        fsbo_items.append(
+            f"City: {city_label} | Title: {title} | URL: {link} | Detected Owner Email: {emails[0]} | Notes: {desc[:250]}"
+        )
+except Exception as e:
+    print(f"FSBO RSS error ({subdomain}):", e)
 
-                if emails:
-                    fsbo_items.append(
-                        f"City: {city_label} | Title: {title} | URL: {link} | Detected Owner Email: {emails[0]} | Notes: {desc[:250]}"
-                    )
-            # ... your Craigslist RSS fetch code ...
-        except Exception as e:
-            print(f"FSBO RSS error ({subdomain}):", e)
 # Secondary public FSBO web search (using DuckDuckGo HTML instead of blocked Bing RSS)
-    fsbo_queries = [
-        '"for sale by owner" house Texas "@gmail.com" OR "@yahoo.com" -realtor -agent',
-        '"by owner" fixer OR "as is" Houston OR Dallas OR Austin "@gmail.com" OR "@yahoo.com"'
-    ]
-        fsbo_queries = [
-        '"for sale by owner" house Texas "@gmail.com" OR "@yahoo.com" -realtor -agent',
-        '"by owner" fixer OR "as is" Houston OR Dallas OR Austin "@gmail.com" OR "@yahoo.com"'
-    ]
-    for q in fsbo_queries:
-        emails_found = _search_public_web_for_emails(q)
-        if emails_found:
-            # Fetch full search page snippets to pair titles/cities with detected emails
-            try:
+fsbo_queries = [
+    "for sale by owner house Texas @gmail.com OR @yahoo.com -realtor -agent",
+    "by owner fixer OR as is Houston OR Dallas OR Austin @gmail.com OR @yahoo.com",
+]
+
+for q in fsbo_queries:
+    emails_found = _search_public_web_for_emails(q)
+    if emails_found:
+        # Fetch full search page snippets to pair titles/cities with detected emails
+        try:
+            pass  # Replace 'pass' with your snippet fetching logic
+        except Exception as e:
+            print("Search snippet error:", e)
+
                 ddg_url = f"https://duckduckgo.com{urllib.parse.quote(q)}"
                 res = requests.get(ddg_url, headers=BROWSER_HEADERS, timeout=12)
                 if res.status_code == 200:
