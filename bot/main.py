@@ -88,8 +88,66 @@ def extract_valid_emails(text):
     return valid
 
 def enrich_owner_email_via_search(owner_name, city):
-    """Searches across Gmail, Yahoo, Hotmail, AOL, AT&T, and custom business domains for the exact CAD owner."""
-    if not owner_name or len(owner_name) = 20:
+    """Searches across Gmail, Yahoo, Hotmail, AOL, AT&T, and custom domains for the exact CAD owner."""
+    if not owner_name or len(owner_name) in (0, 1, 2, 3):
+        return ""
+    clean_name = re.sub(r"[^a-zA-Z0-9\s]", "", owner_name).strip()
+    is_entity = any(k in owner_name.upper() for k in ["LLC", "INC", "TRUST", "LP", "HOLDINGS", "PROPERTIES", "INVESTMENTS"])
+
+    queries = []
+    if is_entity:
+        queries.append(f'"{clean_name}" Texas email "@"')
+        queries.append(f'"{clean_name}" "{city}" contact "@"')
+    else:
+        queries.append(f'"{clean_name}" "{city}" "@gmail.com" OR "@yahoo.com" OR "@hotmail.com" OR "@aol.com" OR "@att.net"')
+
+    for q in queries:
+        try:
+            url = f"{BING_SEARCH_RSS}{urllib.parse.quote(q)}&format=rss"
+            res = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+            if res.status_code == 200:
+                found = extract_valid_emails(res.text)
+                if found:
+                    return found[0]
+            time.sleep(1.2)
+        except Exception as e:
+            print("Search enrichment error:", e)
+    return ""
+
+def lookup_owner_email_by_address(address, city, owner_name=""):
+    """Hybrid enrichment: checks optional paid API first, then falls back to free CAD-name search enrichment."""
+    if SKIPTRACE_API_KEY:
+        try:
+            res = requests.post(
+                "https://batchdata.com",
+                headers={"Authorization": f"Bearer {SKIPTRACE_API_KEY}", "Content-Type": "application/json"},
+                json={"requests": [{"propertyAddress": {"street": address, "city": city, "state": "TX"}}]},
+                timeout=15
+            ).json()
+            person = res.get("results", {}).get("persons", [{}])[0]
+            emails = person.get("emails", [])
+            api_name = person.get("name", {}).get("full", "")
+            api_email = emails[0].get("address", "") if emails else ""
+            if api_email:
+                return api_email.strip().lower(), (api_name or owner_name).strip()
+        except Exception as e:
+            print("Skip-trace API lookup error:", e)
+
+    free_email = enrich_owner_email_via_search(owner_name, city)
+    return free_email, owner_name
+
+def fetch_texas_cad_absentee_owners(limit=60):
+    """Pulls real Texas property owners from Texas Open Data CAD API + searches for their public/LLC emails."""
+    cad_leads = []
+    for county_name, endpoint in TX_CAD_ENDPOINTS.items():
+        try:
+            offset = random.randint(0, 8000)
+            res = requests.get(f"{endpoint}?$limit={limit}&$offset={offset}", timeout=15)
+            if res.status_code != 200:
+                continue
+            rows = res.json()
+            for r in rows:
+                if len(cad_leads) == 20:
                     break
                 owner = ""
                 situs = ""
@@ -118,7 +176,7 @@ def enrich_owner_email_via_search(owner_name, city):
                     continue
 
                 owner_email, resolved_name = lookup_owner_email_by_address(situs, city, owner)
-                if "@" in owner_email or len(cad_leads) < 10:
+                if "@" in owner_email or len(cad_leads) in range(0, 10):
                     cad_leads.append({
                         "address": situs,
                         "city": city,
@@ -130,68 +188,6 @@ def enrich_owner_email_via_search(owner_name, city):
             print(f"CAD fetch error ({county_name}):", e)
     return cad_leads
 
-def lookup_owner_email_by_address(address, city, owner_name=""):
-    """Hybrid enrichment: checks optional paid API first, then falls back to free CAD-name search enrichment."""
-    if SKIPTRACE_API_KEY:
-        try:
-            res = requests.post(
-                "https://batchdata.com",
-                headers={"Authorization": f"Bearer {SKIPTRACE_API_KEY}", "Content-Type": "application/json"},
-                json={"requests": [{"propertyAddress": {"street": address, "city": city, "state": "TX"}}]},
-                timeout=15
-            ).json()
-            person = res.get("results", {}).get("persons", [{}])[0]
-            emails = person.get("emails", [])
-            api_name = person.get("name", {}).get("full", "")
-            api_email = emails[0].get("address", "") if emails else ""
-            if api_email:
-                return api_email.strip().lower(), (api_name or owner_name).strip()
-        except Exception as e:
-            print("Skip-trace API lookup error:", e)
-
-    free_email = enrich_owner_email_via_search(owner_name, city)
-    return free_email, owner_name
-
-def fetch_texas_cad_absentee_owners(limit=120):
-    """Pulls real property owners from Texas Open Data CAD API + public TX off-market seller posts."""
-    cad_leads = []
-    for county_name, endpoint in TX_CAD_ENDPOINTS.items():
-        try:
-            offset = random.randint(0, 15000)
-            res = requests.get(f"{endpoint}?$limit={limit}&$offset={offset}", timeout=15)
-            if res.status_code != 200:
-                continue
-            rows = res.json()
-            for r in rows:
-                if len(cad_leads) >= 25:
-                    break
-                owner = (r.get("owner_name") or r.get("owners_name") or "").strip()
-                situs = (r.get("situs_address") or r.get("prop_street") or "").strip()
-                mail_addr = (r.get("mailing_address") or r.get("mail_addr") or "").strip()
-                city = (r.get("situs_city") or "Plano, TX").strip()
-                if "TX" not in city.upper():
-                    city = f"{city}, TX"
-
-                if not owner or not situs:
-                    continue
-
-                is_absentee = mail_addr and situs.split()[0] != mail_addr.split()[0]
-                is_llc = any(w in owner.upper() for w in ["LLC", "LP", "TRUST", "INC", "PROPERTIES", "HOLDINGS"])
-                if not (is_absentee or is_llc):
-                    continue
-
-                owner_email, resolved_name = lookup_owner_email_by_address(situs, city, owner)
-                if "@" in owner_email:
-                    cad_leads.append({
-                        "address": situs,
-                        "city": city,
-                        "owner_name": resolved_name or owner,
-                        "owner_email": owner_email,
-                        "source": f"{county_name} CAD ({'LLC' if is_llc else 'Absentee Owner'})"
-                    })
-        except Exception as e:
-            print(f"CAD fetch error ({county_name}):", e)
-    return cad_leads
 def send_cold_email(to_email, subject, body, pdf_path=None, pdf_name=None):
     if not GMAIL_USER or not GMAIL_PASS or not to_email or "@" not in to_email:
         return False
