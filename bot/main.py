@@ -132,7 +132,7 @@ def _search_public_web_for_emails(query: str) -> list[str]:
 
     # 2. Fallback: Bing web search HTML
     try:
-        bing_url = f"https://bing.com{urllib.parse.quote(query)}"
+                bing_url = f"https://bing.com{urllib.parse.quote(query)}"
         res = requests.get(bing_url, headers=BROWSER_HEADERS, timeout=12)
         if res.status_code == 200:
             found_emails.extend(extract_valid_emails(res.text))
@@ -144,12 +144,67 @@ def _search_public_web_for_emails(query: str) -> list[str]:
 
 def enrich_owner_email_via_search(owner_name, city, address=""):
     """Searches public web records, TX LLC directories, and property records for owner emails."""
-    if not owner_name or len(owner_name.strip()) == 15:
+    if not owner_name or len(owner_name.strip()) < 3:
+        return ""
+    queries = [
+        f'"{owner_name}" "{city}" email',
+        f'"{owner_name}" Texas LLC owner contact email',
+    ]
+    if address:
+        queries.append(f'"{address}" "{owner_name}" email')
+    for q in queries:
+        emails = _search_public_web_for_emails(q)
+        if emails:
+            return emails[0]
+    return ""
+
+
+def fetch_texas_cad_absentee_owners(limit=30):
+    """Fetches absentee-owner and LLC property leads from Collin, Dallas, Tarrant, and Harris County CAD APIs."""
+    cad_leads = []
+    cad_sources = [
+        (
+            "Collin County",
+            "Plano, TX",
+            "https://arcgis.com",
+        ),
+        (
+            "Dallas County",
+            "Dallas, TX",
+            "https://dallascityhall.com",
+        ),
+        (
+            "Tarrant County",
+            "Fort Worth, TX",
+            "https://tarrantcounty.com",
+        ),
+        (
+            "Harris County",
+            "Houston, TX",
+            "https://hctx.net",
+        ),
+    ]
+
+    for county_name, default_city, endpoint_url in cad_sources:
+        if len(cad_leads) >= limit:
+            break
+        try:
+            res = requests.get(endpoint_url, headers=BROWSER_HEADERS, timeout=15)
+            if res.status_code != 200:
+                continue
+            payload = res.json()
+            rows = payload if isinstance(payload, list) else payload.get("features", [])
+            for row in rows:
+                r = row.get("attributes", row) if isinstance(row, dict) else {}
+                if len(cad_leads) >= limit:
                     break
                 owner = ""
                 situs = ""
                 mail_addr = ""
-                city = "Plano, TX"
+                city = default_city
+                str_num = str(r.get("site_str_num") or "").strip()
+                str_name = str(r.get("site_str_name") or "").strip()
+
                 for k, v in r.items():
                     kl = k.lower()
                     val = str(v or "").strip()
@@ -161,8 +216,11 @@ def enrich_owner_email_via_search(owner_name, city, address=""):
                         situs = val
                     elif "mail" in kl and ("addr" in kl or "street" in kl) and not mail_addr:
                         mail_addr = val
-                    elif "situs" in kl and "city" in kl:
-                        city = val if "TX" in val.upper() else f"{val}, TX"
+                    elif ("situs" in kl or "site" in kl) and "city" in kl:
+                        city = val.title() if "TX" in val.upper() else f"{val.title()}, TX"
+
+                if not situs and (str_num or str_name):
+                    situs = f"{str_num} {str_name}".strip()
 
                 if not owner or not situs:
                     continue
@@ -184,13 +242,13 @@ def enrich_owner_email_via_search(owner_name, city, address=""):
                     })
         except Exception as e:
             print(f"CAD fetch error ({county_name}):", e)
-    return cad_leads
+        return cad_leads
 
 
 def fetch_craigslist_fsbo():
     """Fetches Texas FSBO listings with real seller emails (filtering out Craigslist relay addresses)."""
     tx_cities = [
-        ("houston", "Houston, TX"),
+         ("houston", "Houston, TX"),
         ("dallas", "Dallas, TX"),
         ("austin", "Austin, TX"),
         ("sanantonio", "San Antonio, TX"),
