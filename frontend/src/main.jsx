@@ -9,11 +9,8 @@ const BUYER_LEGAL_NAME = 'Franklyn Kosisochukwu Okeke';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-// Auto-configure Progressive Web App (PWA) so user can tap "Add to Home Screen" as a standalone mobile app
 function setupMobileAppPWA() {
   if (typeof document === 'undefined') return;
-
-  // 1. Mobile Web App Meta Tags
   const metaTags = [
     { name: 'apple-mobile-web-app-capable', content: 'yes' },
     { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
@@ -30,7 +27,6 @@ function setupMobileAppPWA() {
     }
   });
 
-  // 2. Dynamic SVG App Icon + Web Manifest
   const svgIcon = `<svg xmlns="http://w3.org" viewBox="0 0 512 512"><rect width="512" height="512" rx="110" fill="#0f172a"/><path d="M256 110L100 240h45v160h85V295h52v105h85V240h45L256 110z" fill="#10b981"/><text x="256" y="468" font-family="Arial,sans-serif" font-size="54" font-weight="bold" fill="#f8fafc" text-anchor="middle">TX AI</text></svg>`;
   const iconUrl = 'data:image/svg+xml;base64,' + btoa(svgIcon);
 
@@ -58,14 +54,12 @@ function setupMobileAppPWA() {
     document.head.appendChild(link);
   }
 
-  // 3. Lightweight Inline Service Worker for Android Chrome Install Prompt
   if ('serviceWorker' in navigator) {
-    const swCode = `self.addEventListener('fetch', e => {});`;
-    const swBlob = new Blob([swCode], { type: 'application/javascript' });
+    const swBlob = new Blob([`self.addEventListener('fetch', () => {});`], { type: 'application/javascript' });
     navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
   }
 }
-// Fallback pure-JS real PDF generator if backend base64 PDF hasn't synced yet
+
 function buildInstantPdfBlob(title, lines) {
   const esc = s => String(s).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
   let contentStream = `BT /F1 13 Tf 40 750 Td (${esc(title)}) Tj /F1 10 Tf 0 -24 Td `;
@@ -83,7 +77,7 @@ function buildInstantPdfBlob(title, lines) {
   ];
 
   let pdf = '%PDF-1.4\n';
-const offsets = new Array(1).fill(0);
+  const offsets = new Array(1).fill(0);
   objects.forEach(obj => {
     offsets.push(pdf.length);
     pdf += obj + '\n';
@@ -107,6 +101,7 @@ function triggerBlobDownload(blob, filename) {
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+
 setupMobileAppPWA();
 
 function App() {
@@ -156,36 +151,22 @@ function App() {
     } else {
       alert(
         'To install TX Wholesale OS as an app:\n\n' +
-        '• iPhone (Safari): Tap the Share icon (square with arrow) at the bottom -> scroll down -> tap "Add to Home Screen".\n\n' +
-        '• Android (Chrome): Tap the 3 dots (⋮) at top right -> tap "Add to Home Screen" or "Install App".'
+        '• iPhone (Safari): Tap Share (square with arrow) -> "Add to Home Screen".\n' +
+        '• Android (Chrome): Tap 3 dots (⋮) -> "Add to Home Screen" or "Install App".'
       );
     }
   }
 
   async function loadAllData() {
-    const { data: leadsData } = await supabase
-      .from('leads')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    const { data: buyersData } = await supabase
-      .from('cash_buyers')
-      .select('*')
-      .order('reputation_score', { ascending: false })
-      .order('created_at', { ascending: false });
-
-    const { data: logsData } = await supabase
-      .from('activity_logs')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(50);
+    const { data: leadsData } = await supabase.from('leads').select('*').order('created_at', { ascending: false });
+    const { data: buyersData } = await supabase.from('cash_buyers').select('*').order('reputation_score', { ascending: false }).order('created_at', { ascending: false });
+    const { data: logsData } = await supabase.from('activity_logs').select('*').order('created_at', { ascending: false }).limit(50);
 
     if (leadsData) setLeads(leadsData);
     if (buyersData) setBuyers(buyersData);
     if (logsData) setLogs(logsData);
   }
 
-  // Count outbound emails sent in the last 24h against the 25/day limit
   const sentLast24h = logs.filter(l => {
     const isOutbound = ['OUTBOUND_EMAIL', 'FOLLOWUP_EMAIL', 'FOLLOW_UP_SENT', 'BUYER_OUTREACH'].includes(l.event_type);
     if (!isOutbound || !l.created_at) return false;
@@ -211,27 +192,20 @@ function App() {
     setManualInput('');
     await loadAllData();
     setLoading(false);
-    alert('Queued! Run your bot or wait for next auto-scan to extract CAD/owner details & generate PDFs.');
+    alert('Queued! Run your bot or wait for next auto-scan to extract owner details & generate PDFs.');
   }
 
   async function queueOwnerEmail(lead) {
-    const targetEmail = prompt(
-      'Enter Owner or Listing Reply Email for ' + lead.address + ':',
-      lead.owner_email || ''
-    );
+    const targetEmail = prompt('Enter Owner or Listing Reply Email for ' + lead.address + ':', lead.owner_email || '');
     if (!targetEmail || !targetEmail.includes('@')) return;
-    await supabase.from('leads').update({
-      owner_email: targetEmail.trim(),
-      status: 'Ready to Email'
-    }).eq('id', lead.id);
-
+    await supabase.from('leads').update({ owner_email: targetEmail.trim(), status: 'Ready to Email' }).eq('id', lead.id);
     await supabase.from('activity_logs').insert({
       event_type: 'EMAIL_QUEUED',
       title: 'Queued Offer Email for ' + lead.address,
       details: 'Recipient: ' + targetEmail.trim()
     });
     await loadAllData();
-    alert('Saved! Bot will email ' + targetEmail + ' within the 25/day safe limit and run Day 3/7/14 follow-ups.');
+    alert('Saved! Bot will email ' + targetEmail + ' within the 25/day limit.');
   }
 
   async function updateDealStage(lead, newStage) {
@@ -243,9 +217,8 @@ function App() {
     });
     await loadAllData();
   }
-
-  // Download Real Seller Purchase Agreement PDF (from backend Base64 or instant client PDF)
-  function downloadSellerContractPDF(lead) {
+// === PART 1 END ===
+    function downloadSellerContractPDF(lead) {
     const safeAddr = (lead.address || 'Property').replace(/[^a-zA-Z0-9]/g, '_').slice(0, 25);
     const filename = `Seller_Purchase_Agreement_${safeAddr}.pdf`;
 
@@ -253,8 +226,7 @@ function App() {
       const byteChars = atob(lead.seller_pdf_b64);
       const byteNums = new Array(byteChars.length);
       for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
-      const blob = new Blob([new Uint8Array(byteNums)], { type: 'application/pdf' });
-      triggerBlobDownload(blob, filename);
+      triggerBlobDownload(new Blob([new Uint8Array(byteNums)], { type: 'application/pdf' }), filename);
       return;
     }
 
@@ -274,11 +246,9 @@ function App() {
       `Seller Signature: _________________________   Date: ______________`,
       `Buyer Signature:  /s/ ${BUYER_LEGAL_NAME}   Date: ${todayStr}`
     ];
-    const blob = buildInstantPdfBlob('TEXAS RESIDENTIAL REAL ESTATE PURCHASE AGREEMENT', lines);
-    triggerBlobDownload(blob, filename);
+    triggerBlobDownload(buildInstantPdfBlob('TEXAS RESIDENTIAL REAL ESTATE PURCHASE AGREEMENT', lines), filename);
   }
 
-  // Download Real Buyer Assignment Agreement PDF (with $10k fee & non-circumvention)
   function downloadBuyerContractPDF(lead) {
     const safeAddr = (lead.address || 'Property').replace(/[^a-zA-Z0-9]/g, '_').slice(0, 25);
     const filename = `Buyer_Assignment_Contract_${safeAddr}.pdf`;
@@ -287,8 +257,7 @@ function App() {
       const byteChars = atob(lead.buyer_pdf_b64);
       const byteNums = new Array(byteChars.length);
       for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
-      const blob = new Blob([new Uint8Array(byteNums)], { type: 'application/pdf' });
-      triggerBlobDownload(blob, filename);
+      triggerBlobDownload(new Blob([new Uint8Array(byteNums)], { type: 'application/pdf' }), filename);
       updateDealStage(lead, 'Contract Generated');
       return;
     }
@@ -310,12 +279,10 @@ function App() {
       `Assignor Signature: /s/ ${BUYER_LEGAL_NAME}   Date: ${todayStr}`,
       `Assignee Signature: _________________________   Date: ______________`
     ];
-    const blob = buildInstantPdfBlob('TEXAS ASSIGNMENT OF REAL ESTATE PURCHASE CONTRACT', lines);
-    triggerBlobDownload(blob, filename);
+    triggerBlobDownload(buildInstantPdfBlob('TEXAS ASSIGNMENT OF REAL ESTATE PURCHASE CONTRACT', lines), filename);
     updateDealStage(lead, 'Contract Generated');
   }
 
-  // Trust-Builder for Skeptical Homeowners
   function sendSellerTrustProof(lead) {
     const offerAmt = `$${Number(lead.offer_price || 100000).toLocaleString()}`;
     const trustText = [
@@ -336,9 +303,6 @@ function App() {
     navigator.clipboard.writeText(trustText);
     if (lead.owner_email && lead.owner_email.includes('@')) {
       const subj = encodeURIComponent(`How Our Texas Title Escrow Protects You - ${lead.address}`);
-    navigator.clipboard.writeText(trustText);
-    if (lead.owner_email && lead.owner_email.includes('@')) {
-      const subj = encodeURIComponent(`How Our Texas Title Escrow Protects You - ${lead.address}`);
       window.open(`mailto:${lead.owner_email}?subject=${subj}&body=${encodeURIComponent(trustText)}`, '_blank');
     } else {
       alert('Seller Trust & Title Escrow Breakdown copied to clipboard!');
@@ -346,24 +310,11 @@ function App() {
   }
 
   async function rateBuyer(buyer) {
-    const input = prompt(
-      `Rate reputation for ${buyer.buyer_name} (1-10):`,
-      buyer.reputation_score || 7
-    );
+    const input = prompt(`Rate reputation for ${buyer.buyer_name} (1-10):`, buyer.reputation_score || 7);
     if (!input) return;
     const score = Math.min(10, Math.max(1, parseInt(input, 10) || 7));
-    const tier =
-      score >= 9
-        ? 'Verified Institutional'
-        : score >= 7
-        ? 'Established Local Flipper'
-        : 'Emerging Buyer';
-
-    await supabase
-      .from('cash_buyers')
-      .update({ reputation_score: score, reputation_tier: tier })
-      .eq('id', buyer.id);
-
+    const tier = score >= 9 ? 'Verified Institutional' : score >= 7 ? 'Established Local Flipper' : 'Emerging Buyer';
+    await supabase.from('cash_buyers').update({ reputation_score: score, reputation_tier: tier }).eq('id', buyer.id);
     await supabase.from('activity_logs').insert({
       event_type: 'BUYER_RATED',
       title: `Updated ${buyer.buyer_name} Reputation to ${score}/10`,
@@ -397,24 +348,19 @@ function App() {
     navigator.clipboard.writeText(pitchText);
     if (buyer.buyer_email && buyer.buyer_email.includes('@')) {
       const subject = encodeURIComponent(`Off-Market Cash Deal: ${topDeal.address} ($${buyerPrice.toLocaleString()})`);
-      const body = encodeURIComponent(pitchText);
-      window.open(`mailto:${buyer.buyer_email}?subject=${subject}&body=${body}`, '_blank');
+      window.open(`mailto:${buyer.buyer_email}?subject=${subject}&body=${encodeURIComponent(pitchText)}`, '_blank');
     } else {
-      alert('Deal pitch copied to clipboard! (No public email on file for this buyer.)');
+      alert('Deal pitch copied to clipboard!');
     }
   }
 
   function openGoogleMaps(lead) {
-    const q = encodeURIComponent(lead.address + ', ' + lead.city);
-    window.open(GMAPS_BASE + q, '_blank');
+    window.open(GMAPS_BASE + encodeURIComponent(lead.address + ', ' + lead.city), '_blank');
   }
 
   function emailTitleCompany(lead) {
     downloadBuyerContractPDF(lead);
-    const titleEmail = prompt(
-      'Enter Texas Title Company Escrow Officer Email (e.g., closing@alamotitle.com):',
-      ''
-    );
+    const titleEmail = prompt('Enter Texas Title Company Escrow Officer Email:', '');
     if (titleEmail && titleEmail.includes('@')) {
       const subject = encodeURIComponent(`New Wholesale Assignment Contract: ${lead.address}`);
       const body = encodeURIComponent(
@@ -438,25 +384,9 @@ function App() {
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', padding: '16px', background: '#0f172a', color: '#fff' }}>
         <form onSubmit={handleLogin} style={{ background: '#1e293b', padding: '24px', borderRadius: '12px', width: '100%', maxWidth: '360px' }}>
           <h2 style={{ marginTop: 0 }}>TX AI Deal Portal</h2>
-          <input
-            type="email"
-            placeholder="Email"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            required
-            style={{ width: '100%', padding: '10px', marginBottom: '12px', borderRadius: '6px', border: 'none', boxSizing: 'border-box' }}
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            required
-            style={{ width: '100%', padding: '10px', marginBottom: '16px', borderRadius: '6px', border: 'none', boxSizing: 'border-box' }}
-          />
-          <button type="submit" style={{ width: '100%', padding: '10px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold' }}>
-            Log In
-          </button>
+          <input type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} required style={{ width: '100%', padding: '10px', marginBottom: '12px', borderRadius: '6px', border: 'none', boxSizing: 'border-box' }} />
+          <input type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required style={{ width: '100%', padding: '10px', marginBottom: '16px', borderRadius: '6px', border: 'none', boxSizing: 'border-box' }} />
+          <button type="submit" style={{ width: '100%', padding: '10px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold' }}>Log In</button>
         </form>
       </div>
     );
@@ -464,10 +394,9 @@ function App() {
 
   return (
     <div style={{ maxWidth: '900px', margin: '0 auto', padding: '16px', fontFamily: 'system-ui, -apple-system, sans-serif', color: '#f8fafc' }}>
-      {/* Header + Home Screen App Installer */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: '18px' }}>TX AI Wholesale OS</h2>
+               <h2 style={{ margin: 0, fontSize: '18px' }}>TX AI Wholesale OS</h2>
           <span style={{ fontSize: '11px', color: '#94a3b8' }}>
             Daily Outreach Cap: <strong style={{ color: sentLast24h >= 25 ? '#f87171' : '#34d399' }}>{sentLast24h}/25 emails</strong> sent (24h)
           </span>
@@ -487,7 +416,6 @@ function App() {
         </div>
       </div>
 
-      {/* Navigation Tabs */}
       <div style={{ display: 'flex', gap: '6px', marginBottom: '16px' }}>
         <button
           onClick={() => setTab('deals')}
@@ -549,7 +477,6 @@ function App() {
                     </span>
                   </div>
 
-                  {/* Owner & Follow-Up Stage Info */}
                   <div style={{ margin: '8px 0', fontSize: '13px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
                     {lead.owner_email ? (
                       <span style={{ color: '#34d399', fontWeight: 'bold' }}>✅ {lead.owner_name || 'Owner'}: {lead.owner_email}</span>
@@ -565,7 +492,6 @@ function App() {
                     ARV: <strong>${lead.estimated_arv || '—'}</strong> | Offer: <strong style={{ color: '#34d399' }}>${lead.offer_price || '—'}</strong> | Buyer Price: <strong style={{ color: '#60a5fa' }}>${(Number(lead.offer_price || 100000) + 10000).toLocaleString()}</strong>
                   </p>
 
-                  {/* Pipeline Stage Buttons */}
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
                     {['Negotiating', 'Under Contract', 'Pitched to Buyers', 'Assigned / Closing'].map(stage => (
                       <button
@@ -584,7 +510,6 @@ function App() {
                     </pre>
                   )}
 
-                  {/* Downloadable Contract PDFs Row */}
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
                     <button
                       onClick={() => downloadSellerContractPDF(lead)}
@@ -600,7 +525,6 @@ function App() {
                     </button>
                   </div>
 
-                  {/* Outreach & Trust Action Row */}
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     <button
                       onClick={() => queueOwnerEmail(lead)}
@@ -697,6 +621,5 @@ function App() {
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(<App />);
-
-                  
-      
+          
+          
