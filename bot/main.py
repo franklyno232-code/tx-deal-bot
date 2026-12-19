@@ -299,16 +299,11 @@ def fetch_craigslist_fsbo():
    "for sale by owner house Texas @gmail.com OR @yahoo.com -realtor -agent",
     "by owner fixer OR as is Houston OR Dallas OR Austin @gmail.com OR @yahoo.com",
 ]
-
-for q in fsbo_queries:
-    emails_found = _search_public_web_for_emails(q)
-    if emails_found:
-        # Fetch full search page snippets to pair titles/cities with detected emails
-        try:
-            pass  # Replace 'pass' with your snippet fetching logic
-        except Exception as e:
-            print("Search snippet error:", e)
-          ddg_url = f"https://duckduckgo.com{urllib.parse.quote(q)}"
+    for q in fsbo_queries:
+        emails_found = _search_public_web_for_emails(q)
+        if emails_found:
+            try:
+                ddg_url = f"https://duckduckgo.com{urllib.parse.quote(q)}"
                 res = requests.get(ddg_url, headers=BROWSER_HEADERS, timeout=12)
                 if res.status_code == 200:
                     for em in emails_found[:8]:
