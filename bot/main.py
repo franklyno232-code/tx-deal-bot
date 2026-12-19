@@ -290,7 +290,6 @@ def fetch_craigslist_fsbo():
                     fsbo_items.append(
                         f"City: {city_label} | Title: {title} | URL: {link} | Detected Owner Email: {emails[0]} | Notes: {desc[:250]}"
                     )
-                        try:
             # ... your Craigslist RSS fetch code ...
         except Exception as e:
             print(f"FSBO RSS error ({subdomain}):", e)
@@ -303,7 +302,6 @@ def fetch_craigslist_fsbo():
         emails_found = _search_public_web_for_emails(q)
         if emails_found:
             # Fetch full search page snippets to pair titles/cities with detected emails
-            try:
                 ddg_url = f"https://duckduckgo.com{urllib.parse.quote(q)}"
                 res = requests.get(ddg_url, headers=BROWSER_HEADERS, timeout=12)
                 if res.status_code == 200:
