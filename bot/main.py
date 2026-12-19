@@ -577,7 +577,7 @@ def fetch_and_email_texas_deals():
         if exists:
             continue
 
-       photo = get_property_photo(d["address"], d["city"])
+        photo = get_property_photo(d["address"], d["city"])
         supabase.table("leads").insert({
             "address": d["address"],
             "city": d["city"],
