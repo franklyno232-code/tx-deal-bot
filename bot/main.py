@@ -290,10 +290,11 @@ def fetch_craigslist_fsbo():
                     fsbo_items.append(
                         f"City: {city_label} | Title: {title} | URL: {link} | Detected Owner Email: {emails[0]} | Notes: {desc[:250]}"
                     )
-                except Exception as e:
+                        try:
+            # ... your Craigslist RSS fetch code ...
+        except Exception as e:
             print(f"FSBO RSS error ({subdomain}):", e)
-
-    # Secondary public FSBO web search (using DuckDuckGo HTML instead of blocked Bing RSS)
+# Secondary public FSBO web search (using DuckDuckGo HTML instead of blocked Bing RSS)
     fsbo_queries = [
         '"for sale by owner" house Texas "@gmail.com" OR "@yahoo.com" -realtor -agent',
         '"by owner" fixer OR "as is" Houston OR Dallas OR Austin "@gmail.com" OR "@yahoo.com"'
