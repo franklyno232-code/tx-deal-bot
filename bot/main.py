@@ -310,20 +310,16 @@ def fetch_craigslist_fsbo():
                             continue
                         idx = res.text.find(em)
                         snippet = re.sub(r"<[^>]+>", " ", res.text[max(0, idx - 250):idx + 250]) if idx != -1 else ""
-                        if not any(flag in snippet.lower() for flag in agent_red_flags):
+                                             if not any(flag in snippet.lower() for flag in agent_red_flags):
                             fsbo_items.append(
-f"City: Texas | Title: TX FSBO Owner Listing | URL: Public Web | Detected Owner Email: {em} | Notes: {snippet.strip()[:250]}"
-)
-except Exception as e:
-print("FSBO web snippet error:", e)
-return fsbo_items, len(fsbo_items)
-def process_manual_queue():
-    pending = supabase.table("leads").select("*").eq("status", "Pending AI Review").execute().data
-    for item in pending:
-        raw_input = item.get("address", "")
-        pre_detected = extract_valid_emails(raw_input)
+                                f"City: Texas | Title: TX FSBO Owner Listing | URL: Public Web | Detected Owner Email: {em} | Notes: {snippet.strip()[:250]}"
+                            )
+            except Exception as e:
+                print("FSBO web snippet error:", e)
+    return fsbo_items, len(fsbo_items)
 
-        crawled_snippet = ""
+def process_manual_queue():
+  crawled_snippet = ""
         if raw_input.strip().startswith("http"):
             try:
                 page_res = requests.get(raw_input.strip(), headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
