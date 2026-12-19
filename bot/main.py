@@ -88,31 +88,47 @@ def extract_valid_emails(text):
     return valid
 
 def enrich_owner_email_via_search(owner_name, city):
-    """Uses targeted search engine queries for exact CAD owner name + TX city to find public/LLC emails."""
-    if not owner_name or len(owner_name) < 4:
-        return ""
-    clean_name = re.sub(r"[^a-zA-Z0-9\s]", "", owner_name).strip()
-    is_entity = any(k in owner_name.upper() for k in ["LLC", "INC", "TRUST", "LP", "HOLDINGS", "PROPERTIES", "INVESTMENTS"])
+    """Searches across Gmail, Yahoo, Hotmail, AOL, AT&T, and custom business domains for the exact CAD owner."""
+    if not owner_name or len(owner_name) = 20:
+                    break
+                owner = ""
+                situs = ""
+                mail_addr = ""
+                city = "Plano, TX"
+                for k, v in r.items():
+                    kl = k.lower()
+                    val = str(v or "").strip()
+                    if not val:
+                        continue
+                    if "owner" in kl and "name" in kl and not owner:
+                        owner = val
+                    elif ("situs" in kl or "prop" in kl) and ("addr" in kl or "street" in kl) and not situs:
+                        situs = val
+                    elif "mail" in kl and ("addr" in kl or "street" in kl) and not mail_addr:
+                        mail_addr = val
+                    elif "situs" in kl and "city" in kl:
+                        city = val if "TX" in val.upper() else f"{val}, TX"
 
-    queries = []
-    if is_entity:
-        queries.append(f'"{clean_name}" Texas email "@"')
-        queries.append(f'"{clean_name}" "{city}" contact "@"')
-    else:
-        queries.append(f'"{clean_name}" "{city}" "@gmail.com" OR "@yahoo.com"')
+                if not owner or not situs:
+                    continue
 
-    for q in queries:
-        try:
-            url = f"{BING_SEARCH_RSS}{urllib.parse.quote(q)}&format=rss"
-            res = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-            if res.status_code == 200:
-                found = extract_valid_emails(res.text)
-                if found:
-                    return found[0]
-            time.sleep(1.5)
+                is_absentee = mail_addr and situs.split()[0] != mail_addr.split()[0]
+                is_llc = any(w in owner.upper() for w in ["LLC", "LP", "TRUST", "INC", "PROPERTIES", "HOLDINGS"])
+                if not (is_absentee or is_llc):
+                    continue
+
+                owner_email, resolved_name = lookup_owner_email_by_address(situs, city, owner)
+                if "@" in owner_email or len(cad_leads) < 10:
+                    cad_leads.append({
+                        "address": situs,
+                        "city": city,
+                        "owner_name": resolved_name or owner,
+                        "owner_email": owner_email,
+                        "source": f"{county_name} CAD ({'LLC' if is_llc else 'Absentee Owner'})"
+                    })
         except Exception as e:
-            print("Search enrichment error:", e)
-    return ""
+            print(f"CAD fetch error ({county_name}):", e)
+    return cad_leads
 
 def lookup_owner_email_by_address(address, city, owner_name=""):
     """Hybrid enrichment: checks optional paid API first, then falls back to free CAD-name search enrichment."""
@@ -410,7 +426,7 @@ def cleanup_stale_leads():
         print("Cleanup error:", e)
 
 def fetch_craigslist_fsbo():
-    """Scans all 14 major Texas markets for For-Sale-By-Owner & motivated seller listings with direct emails."""
+    """Namespace-safe multi-city Texas FSBO harvester + public TX FSBO search across all email providers."""
     tx_cities = [
         ("houston", "Houston, TX"),
         ("dallas", "Dallas, TX"),
@@ -421,32 +437,24 @@ def fetch_craigslist_fsbo():
         ("mcallen", "McAllen, TX"),
         ("waco", "Waco, TX"),
         ("corpuschristi", "Corpus Christi, TX"),
-        ("killeen", "Killeen, TX"),
-        ("lubbock", "Lubbock, TX"),
-        ("amarillo", "Amarillo, TX"),
-        ("beaumont", "Beaumont, TX"),
-        ("easttexas", "Tyler, TX")
+        ("lubbock", "Lubbock, TX")
     ]
     random.shuffle(tx_cities)
     fsbo_items = []
-    agent_red_flags = [
-        "realtor", "brokerage", "mls#", "trec", "licensed agent",
-        "century 21", "keller williams", "re/max", "coldwell banker", "exp realty"
-    ]
+    agent_red_flags = ["realtor", "brokerage", "mls#", "trec", "licensed agent", "century 21", "keller williams", "re/max", "exp realty"]
 
-    for subdomain, city_label in tx_cities:
-        if len(fsbo_items) >= 35:
-            break
+    for subdomain, city_label in tx_cities[:6]:
         try:
             rss_url = f"https://{subdomain}.craigslist.org/search/reo?format=rss&purveyor=owner"
             res = requests.get(rss_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
             if res.status_code != 200:
                 continue
             root = ET.fromstring(res.text)
-            for item in root.findall(".//{http://purl.org}item")[:25]:
-                title = item.findtext("{http://purl.org}title", "")
-                link = item.findtext("{http://purl.org}link", "")
-                desc = item.findtext("{http://purl.org}description", "")
+            items = [el for el in root.iter() if el.tag.endswith("item")]
+            for item in items[:20]:
+                title = next((c.text or "" for c in item if c.tag.endswith("title")), "")
+                link = next((c.text or "" for c in item if c.tag.endswith("link")), "")
+                desc = next((c.text or "" for c in item if c.tag.endswith("description")), "")
                 combined = f"{title} {desc}".lower()
 
                 if any(flag in combined for flag in agent_red_flags):
@@ -467,8 +475,29 @@ def fetch_craigslist_fsbo():
                     )
         except Exception as e:
             print(f"FSBO RSS error ({subdomain}):", e)
-    return fsbo_items, len(fsbo_items)
 
+    fsbo_queries = [
+        '"for sale by owner" "house" Texas "@gmail.com" OR "@yahoo.com" OR "@hotmail.com" OR "@aol.com" -realtor -agent',
+        '"by owner" "fixer" OR "as is" Houston OR Dallas OR Austin "@gmail.com" OR "@yahoo.com" OR "@att.net"'
+    ]
+    for q in fsbo_queries:
+        try:
+            res = requests.get(f"{BING_SEARCH_RSS}{urllib.parse.quote(q)}&format=rss", headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+            if res.status_code == 200:
+                root = ET.fromstring(res.text)
+                for item in [el for el in root.iter() if el.tag.endswith("item")][:15]:
+                    title = next((c.text or "" for c in item if c.tag.endswith("title")), "")
+                    link = next((c.text or "" for c in item if c.tag.endswith("link")), "")
+                    desc = next((c.text or "" for c in item if c.tag.endswith("description")), "")
+                    emails = extract_valid_emails(f"{title} {desc}")
+                    if emails and not any(flag in f"{title} {desc}".lower() for flag in agent_red_flags):
+                        fsbo_items.append(
+                            f"City: Texas | Title: {title} | URL: {link} | Detected Owner Email: {emails[0]} | Notes: {desc[:250]}"
+                        )
+        except Exception as e:
+            print("FSBO search error:", e)
+
+    return fsbo_items, len(fsbo_items)
 def process_manual_queue():
     pending = supabase.table("leads").select("*").eq("status", "Pending AI Review").execute().data
     for item in pending:
@@ -582,16 +611,22 @@ def fetch_and_email_texas_deals():
     added = 0
     for d in deals:
         caught_email = (d.get("owner_email") or "").strip().lower()
-        if "@" not in caught_email:
+        clean_addr = (d.get("address") or "").strip()
+
+        if "@" not in caught_email and len(clean_addr) < 8:
             continue
 
-        exists = supabase.table("leads").select("id").eq("owner_email", caught_email).execute().data
+        if "@" in caught_email:
+            exists = supabase.table("leads").select("id").eq("owner_email", caught_email).execute().data
+        else:
+            exists = supabase.table("leads").select("id").eq("address", clean_addr).execute().data
         if exists:
             continue
 
-        photo = get_property_photo(d["address"], d["city"])
+        lead_status = "Ready to Email" if "@" in caught_email else "Needs Owner Email"
+        photo = get_property_photo(clean_addr, d["city"])
         supabase.table("leads").insert({
-            "address": d["address"],
+            "address": clean_addr,
             "city": d["city"],
             "owner_name": d.get("owner_name", "Property Owner"),
             "owner_email": caught_email,
@@ -600,7 +635,7 @@ def fetch_and_email_texas_deals():
             "deal_score": d.get("deal_score", 8),
             "ai_email_draft": d["ai_email_draft"],
             "image_url": photo,
-            "status": "Ready to Email",
+            "status": lead_status,
             "followup_stage": 0
         }).execute()
         added += 1
@@ -609,7 +644,7 @@ def fetch_and_email_texas_deals():
         log_activity(
             "NEW_DEAL",
             f"Caught {added} New TX Property Owners (CAD + FSBO)",
-            "Queued all verified owners for throttled 25/day outreach."
+            "Queued verified emails for 25/day outreach & listed CAD properties."
         )
 
 def populate_texas_cash_buyers():
