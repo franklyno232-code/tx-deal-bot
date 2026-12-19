@@ -272,9 +272,9 @@ def fetch_craigslist_fsbo():
                 title = next((c.text or "" for c in item if c.tag.endswith("title")), "")
                 link = next((c.text or "" for c in item if c.tag.endswith("link")), "")
                 desc = next((c.text or "" for c in item if c.tag.endswith("description")), "")
-           combined = f"{title} {desc}".lower()
-        
-        if any(flag in combined for flag in agent_red_flags):
+                combined = f"{title} {desc}".lower()
+
+                if any(flag in combined for flag in agent_red_flags):
                     continue
 
                 emails = [e for e in extract_valid_emails(combined) if "craigslist.org" not in e.lower()]
@@ -293,10 +293,10 @@ def fetch_craigslist_fsbo():
         except Exception as e:
             print(f"FSBO RSS error ({subdomain}):", e)
 
-    # Secondary public FSBO web search (using DuckDuckGo HTML instead of blocked Bing RSS)
+    # Secondary public FSBO web search
     fsbo_queries = [
-  
-    "for sale by owner house Texas @gmail.com OR @yahoo.com -realtor -agent",
+
+   "for sale by owner house Texas @gmail.com OR @yahoo.com -realtor -agent",
     "by owner fixer OR as is Houston OR Dallas OR Austin @gmail.com OR @yahoo.com",
 ]
 
