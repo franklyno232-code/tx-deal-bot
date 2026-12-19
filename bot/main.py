@@ -581,20 +581,12 @@ def fetch_and_email_texas_deals():
         supabase.table("leads").insert({
             "address": d["address"],
             "city": d["city"],
-            "owner_name": d.get("owner_name", "Property Owner"),
-            "address": d["address"],
-            "city": d["city"],
-            "owner_name": d.get("owner_name", "Property Owner"),
-            "owner_email": caught_email,
-            "estimated_arv": d["estimated_arv"],
-            "offer_price": d["offer_price"],
-            "deal_score": d.get("deal_score", 8),
-            "ai_email_draft": d["ai_email_draft"],
-            "image_url": photo,
-            "status": "Ready to Email",
-            "followup_stage": 0
-        }).execute()
-        added += 1
+            "owner_name": d.get("owner_name",
+
+photo = get_property_photo(d["address"], d["city"]) supabase.table(
+
+
+"leads").insert({ "address": d["address"], "city": d["city"], "owner_name": d.get("owner_name", "Property Owner"), "owner_email": caught_email, "estimated_arv": d["estimated_arv"], "offer_price": d["offer_price"], "deal_score": d.get("deal_score", 8),"ai_email_draft": d["ai_email_draft"], "image_url": photo, "status": "Ready to Email","followup_stage": 0 }).execute() added += 1
 
     if added > 0:
         log_activity(
@@ -629,6 +621,202 @@ def populate_texas_cash_buyers():
                         }).execute()
     except Exception as e:
         print("Buyer populate error:", e)
+    today_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
+    pdf_path = f"/tmp/Buyer_Assignment_Agreement_{lead['id']}.pdf"
+
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(0, 10, "TEXAS ASSIGNMENT OF REAL ESTATE PURCHASE CONTRACT", ln=True, align="C")
+    pdf.ln(4)
+
+    pdf.set_font("Helvetica", "", 10)
+    lines = [
+        f"Date: {today_str}",
+        f"1. ASSIGNOR: {BUYER_LEGAL_NAME} ('Assignor')",
+        f"2. ASSIGNEE: {buyer_name} ('Assignee / End Cash Buyer')",
+        f"3. UNDERLYING CONTRACT: Purchase Agreement dated {today_str} between Assignor and",
+        f"   {lead.get('owner_name', 'Property Owner')} ('Seller') for {lead['address']}, {lead['city']}, TX.",
+        f"4. ASSIGNMENT CONSIDERATION: Assignee agrees to pay a total wholesale price of",
+        f"   ${total_buyer_price:,} USD (comprising ${offer_price:,} contract price + ${assignment_fee:,} assignment fee).",
+        "5. NON-REFUNDABLE EARNEST MONEY: Assignee shall deposit $3,000 non-refundable earnest money",
+        "   with the designated Texas Title Company within 24 hours of signing.",
+        "6. NON-CIRCUMVENTION: Assignee strictly agrees NOT to contact Seller directly or circumvent",
+        "   Assignor regarding this property for 12 months. Violation triggers liquidated damages",
+        f"   equal to ${assignment_fee:,} plus legal fees.",
+        "",
+        "EXECUTED AND AGREED BY:",
+        "",
+        f"Assignor Signature: /s/ {BUYER_LEGAL_NAME}    Date: {today_str}",
+        "",
+        "Assignee Signature: ___________________________    Date: _______________",
+        f"Assignee Printed Name: {buyer_name}"
+    ]
+    for line in lines:
+        pdf.cell(0, 7, line, ln=True)
+
+    pdf.output(pdf_path)
+    return pdf_path
+
+def sync_downloadable_contracts_to_db():
+    """Generates Base64 PDFs for Seller & Buyer contracts and saves them in Supabase so main.jsx can download them."""
+    leads = supabase.table("leads").select("*").not_.in_("status", ["Pending AI Review", "Expired / Off-Market"]).execute().data
+    for lead in leads:
+        if lead.get("seller_pdf_b64") and lead.get("buyer_pdf_b64"):
+            continue
+        try:
+            s_path = generate_seller_contract_pdf(lead)
+            b_path = generate_buyer_assignment_pdf(lead)
+            with open(s_path, "rb") as sf, open(b_path, "rb") as bf:
+                s_b64 = base64.b64encode(sf.read()).decode("utf-8")
+                b_b64 = base64.b64encode(bf.read()).decode("utf-8")
+
+            supabase.table("leads").update({
+                "seller_pdf_b64": s_b64,
+                "buyer_pdf_b64": b_b64
+            }).eq("id", lead["id"]).execute()
+        except Exception as e:
+            print(f"Contract sync error for lead {lead.get('id')}:", e)
+
+def create_and_send_contract_pdf(lead):
+    """Emails the filled Texas Seller Purchase Agreement PDF directly to the agreeing homeowner."""
+    to_email = (lead.get("owner_email") or "").strip()
+    if "@" not in to_email:
+        return False
+
+    offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
+    pdf_path = generate_seller_contract_pdf(lead)
+    subject = f"Purchase Agreement Ready for Signature: {lead['address']}"
+    body_text = (
+        f"Hi {lead.get('owner_name', 'there')},\n\n"
+        f"Thank you for confirming your interest in our cash offer for {lead['address']}.\n\n"
+        f"Attached is the 1-page Texas Residential Purchase Agreement for {offer_amt} "
+        f"(as-is, zero repairs, all standard closing costs covered by us). Please sign and reply directly "
+        f"to this email with the signed copy so we can open escrow with the Texas title company right away.\n\n"
+        f"Best regards,\n{BUYER_LEGAL_NAME}\nTexas Cash Acquisitions"
+    )
+    return send_cold_email(to_email, subject, body_text, pdf_path=pdf_path, pdf_name="Texas_Purchase_Agreement.pdf")
+
+def check_inbox_replies_and_advance():
+    """Checks Gmail inbox for BOTH homeowner and cash buyer replies and automates contract delivery."""
+    if not GMAIL_USER or not GMAIL_PASS:
+        return
+    try:
+        mail = imaplib.IMAP4_SSL(IMAP_HOST)
+        mail.login(GMAIL_USER, GMAIL_PASS)
+        mail.select("inbox")
+        status, messages = mail.search(None, "UNSEEN")
+        if status != "OK":
+            return
+
+        positive_words = ["yes", "interested", "agree", "accept", "contract", "deal", "okay", "sure", "send it", "let's do it", "send"]
+
+        for num in messages[0].split()[-30:]:
+            _, msg_data = mail.fetch(num, "(RFC822)")
+            msg = py_email.message_from_bytes(msg_data[0][1])
+            sender_emails = extract_valid_emails(msg.get("From", ""))
+            if not sender_emails:
+                continue
+            sender_email = sender_emails[0]
+
+            body_text = ""
+            if msg.is_multipart():
+                for part in msg.walk():
+                    if part.get_content_type() == "text/plain":
+                        body_text += part.get_payload(decode=True).decode(errors="ignore")
+            else:
+                body_text = msg.get_payload(decode=True).decode(errors="ignore")
+            reply_lower = body_text.lower()
+
+            # 1. Check if reply is from a Homeowner
+            matched_seller = supabase.table("leads").select("*").eq("owner_email", sender_email).execute().data
+            if matched_seller:
+                lead = matched_seller[0]
+                if any(word in reply_lower for word in positive_words):
+                    pdf_sent = create_and_send_contract_pdf(lead)
+                    supabase.table("leads").update({"status": "Under Contract"}).eq("id", lead["id"]).execute()
+                    log_activity(
+                        "CONTRACT_PDF_SENT",
+                        f"Seller Agreed! Purchase PDF Sent to {sender_email}",
+                        f"Property: {lead['address']} | Attached: {pdf_sent}"
+                    )
+                else:
+                    supabase.table("leads").update({"status": "Negotiating"}).eq("id", lead["id"]).execute()
+                    log_activity(
+                        "SELLER_REPLIED",
+                        f"New Reply from Owner {sender_email} ({lead['address']})",
+                        f"Message: {body_text[:120]}..."
+                    )
+                continue
+
+            # 2. Check if reply is from a Cash Buyer
+            matched_buyer = supabase.table("cash_buyers").select("*").eq("buyer_email", sender_email).execute().data
+            if matched_buyer:
+                buyer = matched_buyer[0]
+                pitched = supabase.table("leads").select("*").eq("status", "Pitched to Buyers").limit(1).execute().data
+                if pitched and any(word in reply_lower for word in positive_words):
+                    deal = pitched[0]
+                    b_pdf = generate_buyer_assignment_pdf(deal, buyer_name=buyer.get("buyer_name", "Cash Buyer"))
+                    send_cold_email(
+                        sender_email,
+                        f"Assignment Contract Ready: {deal['address']}",
+                        f"Hi {buyer.get('buyer_name', 'there')},\n\nAttached is the Texas Assignment of Contract for {deal['address']}. "
+                        f"Please sign and return so we can submit to title.\n\nBest,\n{BUYER_LEGAL_NAME}",
+                        pdf_path=b_pdf,
+                        pdf_name="Texas_Assignment_Contract.pdf"
+                    )
+                    supabase.table("leads").update({"status": "Assigned / Closing"}).eq("id", deal["id"]).execute()
+                    log_activity(
+                        "BUYER_CONTRACT_SENT",
+                        f"Buyer Claimed Deal! Assignment PDF Sent to {sender_email}",
+                        f"Property: {deal['address']}"
+                    )
+                else:
+                    log_activity("BUYER_REPLIED", f"Reply from Buyer {sender_email}", f"Message: {body_text[:120]}...")
+
+        mail.logout()
+    except Exception as e:
+        print("IMAP reply check error:", e)
+
+def blast_under_contract_deals_to_buyers():
+    """Automatically emails matching cash buyers (within daily cap) when a deal is marked 'Under Contract'."""
+    sent_today = get_todays_sent_count()
+    remaining = max(0, DAILY_EMAIL_LIMIT - sent_today)
+    if remaining == 0:
+        return
+
+    contracted_deals = supabase.table("leads").select("*").eq("status", "Under Contract").execute().data
+    if not contracted_deals:
+        return
+
+    buyers = supabase.table("cash_buyers").select("*").order("reputation_score", desc=True).execute().data
+
+    for deal in contracted_deals:
+        buyer_price = int(float(deal.get("offer_price") or 100000)) + 10000
+        deal_city = (deal.get("city") or "").lower()
+        sent_count = 0
+
+        for b in buyers:
+            if sent_count >= min(5, remaining):
+                break
+            b_email = (b.get("buyer_email") or "").strip()
+            target_city = (b.get("target_city") or "").lower().split(",")[0]
+            max_budget = int(b.get("max_budget") or 0)
+
+            if "@" not in b_email:
+                continue
+            if target_city and target_city != "texas" and target_city not in deal_city:
+                continue
+            if max_budget and buyer_price > max_budget:
+                continue
+
+            subject = f"Off-Market Texas Wholesale Deal: {deal['address']} (${buyer_price:,})"
+            body = (
+                f"Hi {b['buyer_name']} Acquisitions Team,\n\n"
+                f"We have an off-market Texas residential property locked under contract that matches your {b['target_city']} buying criteria:\n\n"
+                f"- Property Address: {deal['address']}, {deal['city']}\n"
+                f"- Estimated ARV: ${deal.get('estimated_arv', 'TBD')}\n"
+                f"- Wholesale Cash Price: ${buyer_price:,} (Includes $10k assignment fee)\n"
                 f"- Closing Terms: Sold AS-IS, fast 14-day cash close via Texas investor-friendly title company.\n\n"
                 f"Reply 'Send' to this email and our system will immediately send over the Assignment Contract.\n\n"
                 f"Best regards,\n{BUYER_LEGAL_NAME}\nTexas Cash Acquisitions"
