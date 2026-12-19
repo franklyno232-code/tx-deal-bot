@@ -132,7 +132,9 @@ def _search_public_web_for_emails(query: str) -> list[str]:
 
     # 2. Fallback: Bing web search HTML
     try:
-                bing_url = f"https://bing.com{urllib.parse.quote(query)}"
+     # 2. Fallback: Bing web search HTML
+    try:
+        bing_url = f"https://bing.com{urllib.parse.quote(query)}"
         res = requests.get(bing_url, headers=BROWSER_HEADERS, timeout=12)
         if res.status_code == 200:
             found_emails.extend(extract_valid_emails(res.text))
@@ -140,8 +142,7 @@ def _search_public_web_for_emails(query: str) -> list[str]:
         print("Bing fallback error:", e)
 
     return list(dict.fromkeys(found_emails))
-
-
+               
 def enrich_owner_email_via_search(owner_name, city, address=""):
     """Searches public web records, TX LLC directories, and property records for owner emails."""
     if not owner_name or len(owner_name.strip()) < 3:
