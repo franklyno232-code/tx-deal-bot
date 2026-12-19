@@ -136,17 +136,19 @@ def lookup_owner_email_by_address(address, city, owner_name=""):
     free_email = enrich_owner_email_via_search(owner_name, city)
     return free_email, owner_name
 
-def fetch_texas_cad_absentee_owners(limit=25):
-    """Pulls real property owners from Texas Open Data CAD API, prioritizing absentee landlords & LLCs."""
+def fetch_texas_cad_absentee_owners(limit=120):
+    """Pulls real property owners from Texas Open Data CAD API + public TX off-market seller posts."""
     cad_leads = []
     for county_name, endpoint in TX_CAD_ENDPOINTS.items():
         try:
-            offset = random.randint(0, 5000)
+            offset = random.randint(0, 15000)
             res = requests.get(f"{endpoint}?$limit={limit}&$offset={offset}", timeout=15)
             if res.status_code != 200:
                 continue
             rows = res.json()
             for r in rows:
+                if len(cad_leads) >= 25:
+                    break
                 owner = (r.get("owner_name") or r.get("owners_name") or "").strip()
                 situs = (r.get("situs_address") or r.get("prop_street") or "").strip()
                 mail_addr = (r.get("mailing_address") or r.get("mail_addr") or "").strip()
@@ -157,9 +159,8 @@ def fetch_texas_cad_absentee_owners(limit=25):
                 if not owner or not situs:
                     continue
 
-                # Prioritize absentee owners (mailing address differs from property address) or LLCs
                 is_absentee = mail_addr and situs.split()[0] != mail_addr.split()[0]
-                is_llc = any(w in owner.upper() for w in ["LLC", "LP", "TRUST", "INC", "PROPERTIES"])
+                is_llc = any(w in owner.upper() for w in ["LLC", "LP", "TRUST", "INC", "PROPERTIES", "HOLDINGS"])
                 if not (is_absentee or is_llc):
                     continue
 
@@ -409,7 +410,7 @@ def cleanup_stale_leads():
         print("Cleanup error:", e)
 
 def fetch_craigslist_fsbo():
-    """Scans multiple major Texas cities for For-Sale-By-Owner listings containing direct seller emails."""
+    """Scans all 14 major Texas markets for For-Sale-By-Owner & motivated seller listings with direct emails."""
     tx_cities = [
         ("houston", "Houston, TX"),
         ("dallas", "Dallas, TX"),
@@ -418,20 +419,31 @@ def fetch_craigslist_fsbo():
         ("fortworth", "Fort Worth, TX"),
         ("elpaso", "El Paso, TX"),
         ("mcallen", "McAllen, TX"),
-        ("waco", "Waco, TX")
+        ("waco", "Waco, TX"),
+        ("corpuschristi", "Corpus Christi, TX"),
+        ("killeen", "Killeen, TX"),
+        ("lubbock", "Lubbock, TX"),
+        ("amarillo", "Amarillo, TX"),
+        ("beaumont", "Beaumont, TX"),
+        ("easttexas", "Tyler, TX")
     ]
     random.shuffle(tx_cities)
     fsbo_items = []
-    agent_red_flags = ["realtor", "brokerage", "mls#", "treC", "licensed agent", "century 21", "keller williams", "re/max"]
+    agent_red_flags = [
+        "realtor", "brokerage", "mls#", "trec", "licensed agent",
+        "century 21", "keller williams", "re/max", "coldwell banker", "exp realty"
+    ]
 
-    for subdomain, city_label in tx_cities[:5]:
+    for subdomain, city_label in tx_cities:
+        if len(fsbo_items) >= 35:
+            break
         try:
             rss_url = f"https://{subdomain}.craigslist.org/search/reo?format=rss&purveyor=owner"
             res = requests.get(rss_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
             if res.status_code != 200:
                 continue
             root = ET.fromstring(res.text)
-            for item in root.findall(".//{http://purl.org}item")[:15]:
+            for item in root.findall(".//{http://purl.org}item")[:25]:
                 title = item.findtext("{http://purl.org}title", "")
                 link = item.findtext("{http://purl.org}link", "")
                 desc = item.findtext("{http://purl.org}description", "")
