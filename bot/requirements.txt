@@ -2,3 +2,4 @@ supabase
 google-genai
 requests
 fpdf2
+homeharvest
