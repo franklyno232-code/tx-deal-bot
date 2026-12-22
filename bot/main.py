@@ -232,8 +232,6 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         return apify_email, (apify_name or formatted_name)
 
     return "", formatted_name
-
-
 def _fetch_listings_from_apify(city_state: str) -> tuple[list, str]:
     """
     Step 1: Tries maxcopell/zillow-scraper first, then falls back to memo23/realtor-scraper.
@@ -258,7 +256,7 @@ def _fetch_listings_from_apify(city_state: str) -> tuple[list, str]:
 
     # 1B. Backup: Realtor.com Scraper (memo23~realtor-scraper)
     try:
-                r_url = f"{APIFY_ACTS_BASE}/{APIFY_REALTOR_ACTOR}/run-sync-get-dataset-items?token={APIFY_TOKEN}"
+        r_url = f"{APIFY_ACTS_BASE}/{APIFY_REALTOR_ACTOR}/run-sync-get-dataset-items?token={APIFY_TOKEN}"
         r_search = f"{REALTOR_BASE}/realestateandhomes-search/{city_only.replace(' ', '-')}_TX"
         res = requests.post(r_url, json={"startUrls": [{"url": r_search}], "maxItems": 10}, timeout=90)
         if res.status_code in (200, 201):
@@ -271,8 +269,6 @@ def _fetch_listings_from_apify(city_state: str) -> tuple[list, str]:
         log_activity("DEBUG_ERROR", "Realtor Actor Exception", str(e))
 
     return [], "None"
-
-
 def fetch_tx_for_sale_and_skip_trace(limit=10):
     """
     Full Pipeline:
