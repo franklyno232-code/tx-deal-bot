@@ -26,9 +26,10 @@ GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
 # Store these in your server Environment Variables (regenerate both keys after testing)
-RAPIDAPI_KEY = os.environ.get("RAPIDAPI_KEY", "f85094460dmsh8c802031af9d86dp141cb6jsn01dc6bbf55f0")
+RAPIDAPI_KEY = os.environ.get("RAPIDAPI_KEY", "YOUR_NEW_RAPIDAPI_KEY")
 RAPIDAPI_HOST = "https://rapidapi.com"
-APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "apify_api_UoyYY3Qpw0xRSDwlX6PamhIpfcVfpZ1Xzh1W")
+APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "YOUR_NEW_APIFY_TOKEN")
+APIFY_ACTOR_ID = "h1FbXM6idHvmdNb62"
 
 BUYER_LEGAL_NAME = "Somtoochukwu Alexander Okeke"
 SENDER_SHORT_NAME = "Alex"
@@ -107,42 +108,54 @@ def _clean_owner_name(raw_name: str) -> str:
 
 
 def _fetch_rapidapi_person_email(person_id: str) -> str:
-    """Step 2B: Uses the Person ID from RapidAPI to pull the homeowner's direct email address."""
+    """Step 2B: Uses the 'ID' from RapidAPI to pull the homeowner's direct email via /personDetailsByID."""
     if not person_id or not RAPIDAPI_KEY:
         return ""
-    try:
-        url = f"https://{RAPIDAPI_HOST}/person/details"
-        headers = {
-            "x-rapidapi-key": RAPIDAPI_KEY,
-            "x-rapidapi-host": RAPIDAPI_HOST,
-        }
-        res = requests.get(url, headers=headers, params={"peo_id": person_id}, timeout=15)
-        if res.status_code != 200:
-            return ""
-        data = res.json()
-        emails = extract_valid_emails(json.dumps(data))
-        return emails[0] if emails else ""
-    except Exception as e:
-        print(f"RapidAPI person details error ({person_id}):", e)
-        return ""
+    headers = {
+        "x-rapidapi-key": RAPIDAPI_KEY,
+        "x-rapidapi-host": RAPIDAPI_HOST,
+    }
+    for endpoint in ("/personDetailsByID", "/search/detailsbyID"):
+        try:
+            url = f"https://{RAPIDAPI_HOST}{endpoint}"
+            res = requests.get(url, headers=headers, params={"id": person_id}, timeout=15)
+            if res.status_code != 200:
+                continue
+            data = res.json()
+            if isinstance(data, dict):
+                direct_list = data.get("EmailAddresses") or []
+                if direct_list and isinstance(direct_list, list):
+                    valid = extract_valid_emails(json.dumps(direct_list))
+                    if valid:
+                        return valid[0]
+            emails = extract_valid_emails(json.dumps(data))
+            if emails:
+                return emails[0]
+        except Exception as e:
+            print(f"RapidAPI {endpoint} error ({person_id}):", e)
+    return ""
 
 
 def _lookup_via_apify(street: str, citystatezip: str) -> tuple[str, str]:
-    """Backup Step 2: Uses your Apify token if RapidAPI has no email or hits its free quota."""
-    if not APIFY_TOKEN:
+    """Backup Step 2: Uses your Apify Actor ID + Token if RapidAPI has no email or hits its free quota."""
+    if not APIFY_TOKEN or not APIFY_ACTOR_ID:
         return "", ""
     try:
-        url = f"https://apify.com{APIFY_TOKEN}"
-        payload = {"street": street, "citystatezip": citystatezip}
-        res = requests.post(url, json=payload, timeout=30)
+        url = f"https://apify.com{APIFY_ACTOR_ID}/run-sync-get-dataset-items?token={APIFY_TOKEN}"
+        full_address = f"{street}, {citystatezip}".strip()
+        payload = {"street_citystatezip": [full_address], "max_results": 1}
+        res = requests.post(url, json=payload, timeout=60)
         if res.status_code not in (200, 201):
+            print(f"Apify HTTP {res.status_code}: {res.text[:150]}")
             return "", ""
         items = res.json()
         if not items or not isinstance(items, list):
             return "", ""
         top = items[0]
         emails = extract_valid_emails(json.dumps(top))
-        name = top.get("name") or top.get("fullName") or ""
+        name = f"{top.get('First Name', '')} {top.get('Last Name', '')}".strip()
+        if not name:
+            name = top.get("name") or top.get("fullName") or ""
         return (emails[0] if emails else ""), _clean_owner_name(name)
     except Exception as e:
         print("Apify fallback skip-trace error:", e)
@@ -152,7 +165,7 @@ def _lookup_via_apify(street: str, citystatezip: str) -> tuple[str, str]:
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
     """
     Main Step 2 Skip-Tracer:
-    Queries RapidAPI by Texas address -> extracts Person ID -> fetches direct homeowner email.
+    Queries RapidAPI /search/byaddress -> checks 'EmailAddresses' or 'ID' (/personDetailsByID).
     Falls back to Apify automatically if needed.
     """
     formatted_name = _clean_owner_name(owner_name)
@@ -172,24 +185,31 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
             params = {
                 "street": address.strip(),
                 "citystatezip": citystatezip.strip(),
-                "page": "1",
             }
             res = requests.get(url, headers=headers, params=params, timeout=15)
             if res.status_code == 200:
                 data = res.json()
-                people = data.get("PeopleDetails") or data.get("results") or []
+                people = data.get("Records") or data.get("PeopleDetails") or data.get("results") or []
                 if people and isinstance(people, list):
                     top_match = people[0]
                     api_name = top_match.get("Name") or top_match.get("name") or formatted_name
 
-                    # Check if email is directly inside the byaddress payload
+                    # Check exact field 'EmailAddresses' first
+                    email_list = top_match.get("EmailAddresses") or []
+                    if email_list and isinstance(email_list, list):
+                        valid = extract_valid_emails(json.dumps(email_list))
+                        if valid:
+                            return valid[0], _clean_owner_name(api_name)
+
+                    # Check if email is anywhere else inside the record payload
                     direct_emails = extract_valid_emails(json.dumps(top_match))
                     if direct_emails:
                         return direct_emails[0], _clean_owner_name(api_name)
 
-                    # Otherwise fetch full details via Person ID to get the email
+                    # Otherwise fetch full details via 'ID' -> /personDetailsByID
                     person_id = (
-                        top_match.get("Person ID")
+                        top_match.get("ID")
+                        or top_match.get("Person ID")
                         or top_match.get("peo_id")
                         or top_match.get("id")
                     )
