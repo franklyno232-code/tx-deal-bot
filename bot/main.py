@@ -27,9 +27,7 @@ GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
 # Store these in your server Environment Variables (regenerate both keys after testing)
 RAPIDAPI_KEY = os.environ.get("RAPIDAPI_KEY", "YOUR_NEW_RAPIDAPI_KEY")
-RAPIDAPI_HOST = "https://rapidapi.com"
 APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "YOUR_NEW_APIFY_TOKEN")
-APIFY_ACTOR_ID = "h1FbXM6idHvmdNb62"
 
 BUYER_LEGAL_NAME = "Somtoochukwu Alexander Okeke"
 SENDER_SHORT_NAME = "Alex"
@@ -44,6 +42,17 @@ ARCGIS_BASE = dec("aHR0cHM6Ly9zZXJ2ZXIuYXJjZ2lzb25saW5lLmNvbS9BcmNHSVMvcmVzdC9zZ
 NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
 SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
 IMAP_HOST = dec("aW1hcC5nbWFpbC5jb20=")
+
+# Base64-decoded API hosts & URLs so links never get broken
+RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
+APIFY_ACTS_BASE = dec("aHR0cHM6Ly9hcGkuYXBpZnkuY29tL3YyL2FjdHM=")
+ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
+REALTOR_BASE = dec("aHR0cHM6Ly93d3cucmVhbHRvci5jb20=")
+
+# Apify Actor IDs (tilde ~ is required by Apify REST API for username~actor-name)
+APIFY_ZILLOW_ACTOR = "maxcopell~zillow-scraper"
+APIFY_REALTOR_ACTOR = "memo23~realtor-scraper"
+APIFY_SKIP_TRACE_ACTOR = "h1FbXM6idHvmdNb62"
 
 BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -137,28 +146,26 @@ def _fetch_rapidapi_person_email(person_id: str) -> str:
 
 
 def _lookup_via_apify(street: str, citystatezip: str) -> tuple[str, str]:
-    """Backup Step 2: Uses your Apify Actor ID + Token if RapidAPI has no email or hits its free quota."""
-    if not APIFY_TOKEN or not APIFY_ACTOR_ID:
+    """Backup Step 2: Uses Apify one-api/skip-trace (h1FbXM6idHvmdNb62) if RapidAPI has no email."""
+    if not APIFY_TOKEN:
         return "", ""
     try:
-        url = f"https://apify.com{APIFY_ACTOR_ID}/run-sync-get-dataset-items?token={APIFY_TOKEN}"
+        url = f"{APIFY_ACTS_BASE}/{APIFY_SKIP_TRACE_ACTOR}/run-sync-get-dataset-items?token={APIFY_TOKEN}"
         full_address = f"{street}, {citystatezip}".strip()
         payload = {"street_citystatezip": [full_address], "max_results": 1}
         res = requests.post(url, json=payload, timeout=60)
         if res.status_code not in (200, 201):
-            print(f"Apify HTTP {res.status_code}: {res.text[:150]}")
+            log_activity("DEBUG_ERROR", "Apify SkipTrace HTTP Error", f"{res.status_code}: {res.text[:150]}")
             return "", ""
         items = res.json()
         if not items or not isinstance(items, list):
             return "", ""
         top = items[0]
         emails = extract_valid_emails(json.dumps(top))
-        name = f"{top.get('First Name', '')} {top.get('Last Name', '')}".strip()
-        if not name:
-            name = top.get("name") or top.get("fullName") or ""
+        name = f"{top.get('First Name', '')} {top.get('Last Name', '')}".strip() or top.get("name") or ""
         return (emails[0] if emails else ""), _clean_owner_name(name)
     except Exception as e:
-        print("Apify fallback skip-trace error:", e)
+        log_activity("DEBUG_ERROR", "Apify SkipTrace Exception", str(e))
         return "", ""
 
 
@@ -166,7 +173,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
     """
     Main Step 2 Skip-Tracer:
     Queries RapidAPI /search/byaddress -> checks 'EmailAddresses' or 'ID' (/personDetailsByID).
-    Falls back to Apify automatically if needed.
+    Falls back to Apify Skip-Trace Actor automatically if needed.
     """
     formatted_name = _clean_owner_name(owner_name)
     if not address:
@@ -174,7 +181,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
 
     citystatezip = city if "TX" in city.upper() else f"{city}, TX"
 
-    # 1. Primary: RapidAPI Skip Tracing Working API (By Address -> Email)
+    # 1. Primary: RapidAPI Skip Tracing Working API
     if RAPIDAPI_KEY:
         try:
             url = f"https://{RAPIDAPI_HOST}/search/byaddress"
@@ -194,19 +201,16 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                     top_match = people[0]
                     api_name = top_match.get("Name") or top_match.get("name") or formatted_name
 
-                    # Check exact field 'EmailAddresses' first
                     email_list = top_match.get("EmailAddresses") or []
                     if email_list and isinstance(email_list, list):
                         valid = extract_valid_emails(json.dumps(email_list))
                         if valid:
                             return valid[0], _clean_owner_name(api_name)
 
-                    # Check if email is anywhere else inside the record payload
                     direct_emails = extract_valid_emails(json.dumps(top_match))
                     if direct_emails:
                         return direct_emails[0], _clean_owner_name(api_name)
 
-                    # Otherwise fetch full details via 'ID' -> /personDetailsByID
                     person_id = (
                         top_match.get("ID")
                         or top_match.get("Person ID")
@@ -218,7 +222,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                         if detail_email:
                             return detail_email, _clean_owner_name(api_name)
             else:
-                print(f"RapidAPI status {res.status_code}: {res.text[:120]}")
+                log_activity("DEBUG_ERROR", "RapidAPI HTTP Error", f"{res.status_code}: {res.text[:140]}")
         except Exception as e:
             print("RapidAPI address lookup error:", e)
 
@@ -228,11 +232,53 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         return apify_email, (apify_name or formatted_name)
 
     return "", formatted_name
-def fetch_tx_for_sale_and_skip_trace(limit=20):
+
+
+def _fetch_listings_from_apify(city_state: str) -> tuple[list, str]:
     """
-    Step 1 + Step 2:
-    1. Pulls active Texas For-Sale listings (FSBO / fixer / price-reduced) via HomeHarvest.
-    2. Passes each property's street address into RapidAPI/Apify to fetch the owner's direct email.
+    Step 1: Tries maxcopell/zillow-scraper first, then falls back to memo23/realtor-scraper.
+    Returns (raw_items_list, source_label).
+    """
+    city_only = city_state.split(",")[0].strip()
+    city_slug = city_only.lower().replace(" ", "-")
+
+    # 1A. Primary: Zillow FSBO Scraper (maxcopell~zillow-scraper)
+    try:
+        z_url = f"{APIFY_ACTS_BASE}/{APIFY_ZILLOW_ACTOR}/run-sync-get-dataset-items?token={APIFY_TOKEN}"
+        z_search = f"{ZILLOW_BASE}/{city_slug}-tx/fsbo/"
+        res = requests.post(z_url, json={"searchUrls": [{"url": z_search}], "maxItems": 10}, timeout=90)
+        if res.status_code in (200, 201):
+            items = res.json()
+            if items and isinstance(items, list):
+                return items, "Zillow FSBO"
+        else:
+            log_activity("DEBUG_ERROR", "Zillow Actor HTTP Error", f"{res.status_code}: {res.text[:150]}")
+    except Exception as e:
+        log_activity("DEBUG_ERROR", "Zillow Actor Exception", str(e))
+
+    # 1B. Backup: Realtor.com Scraper (memo23~realtor-scraper)
+    try:
+                r_url = f"{APIFY_ACTS_BASE}/{APIFY_REALTOR_ACTOR}/run-sync-get-dataset-items?token={APIFY_TOKEN}"
+        r_search = f"{REALTOR_BASE}/realestateandhomes-search/{city_only.replace(' ', '-')}_TX"
+        res = requests.post(r_url, json={"startUrls": [{"url": r_search}], "maxItems": 10}, timeout=90)
+        if res.status_code in (200, 201):
+            items = res.json()
+            if items and isinstance(items, list):
+                return items, "Realtor.com"
+        else:
+            log_activity("DEBUG_ERROR", "Realtor Actor HTTP Error", f"{res.status_code}: {res.text[:150]}")
+    except Exception as e:
+        log_activity("DEBUG_ERROR", "Realtor Actor Exception", str(e))
+
+    return [], "None"
+
+
+def fetch_tx_for_sale_and_skip_trace(limit=10):
+    """
+    Full Pipeline:
+    1. Fetches Texas listings via Zillow Actor (primary) or Realtor Actor (backup).
+    2. Normalizes street/city/zip across both scraper formats.
+    3. Skip-traces each property via RapidAPI -> Apify for direct owner email.
     """
     enriched_leads = []
     target_cities = [
@@ -242,70 +288,62 @@ def fetch_tx_for_sale_and_skip_trace(limit=20):
         "Austin, TX",
         "Fort Worth, TX",
         "Plano, TX",
-        "El Paso, TX",
         "Arlington, TX",
     ]
     random.shuffle(target_cities)
+    city_state = target_cities[0]
 
-    for city_state in target_cities[:3]:
+    listings, source_name = _fetch_listings_from_apify(city_state)
+    log_activity("DEBUG_INFO", f"Step 1 ({source_name}): {len(listings)} properties in {city_state}", "Running skip-trace...")
+
+    if not listings:
+        return []
+
+    for prop in listings:
         if len(enriched_leads) >= limit:
             break
-        try:
-            df = scrape_property(
-                location=city_state,
-                listing_type="for_sale",
-                past_days=14,
-            )
-            if df is None or df.empty:
-                continue
 
-            records = df.to_dict(orient="records")
-            fsbo_or_fixer = []
-            regular = []
-            for r in records:
-                desc_txt = str(r.get("text") or "").lower()
-                if any(k in desc_txt for k in ["fsbo", "by owner", "as is", "as-is", "investor", "fixer", "tlc", "handyman"]):
-                    fsbo_or_fixer.append(r)
-                else:
-                    regular.append(r)
+        # Handle both Zillow and Realtor JSON schemas safely
+        loc = prop.get("location", {}).get("address", {}) if isinstance(prop.get("location"), dict) else {}
+        street = str(
+            prop.get("addressStreet")
+            or prop.get("streetAddress")
+            or loc.get("line")
+            or prop.get("street")
+            or ""
+        ).strip()
+        city_val = str(
+            prop.get("addressCity")
+            or loc.get("city")
+            or city_state.split(",")[0]
+        ).strip()
+        zip_code = str(
+            prop.get("addressZipcode")
+            or prop.get("zipcode")
+            or loc.get("postal_code")
+            or ""
+        ).strip()
+        list_price = prop.get("price") or prop.get("unformattedPrice") or prop.get("list_price") or 0
 
-            random.shuffle(fsbo_or_fixer)
-            random.shuffle(regular)
-            prioritized = fsbo_or_fixer + regular
+        if not street or len(street) < 5:
+            continue
 
-            for prop in prioritized:
-                if len(enriched_leads) >= limit:
-                    break
+        city_zip = f"{city_val}, TX {zip_code}".strip()
+        owner_email, resolved_name = lookup_owner_email_by_address(street, city_zip)
 
-                street = str(prop.get("street") or prop.get("full_street_line") or "").strip()
-                city_val = str(prop.get("city") or city_state.split(",")[0]).strip()
-                zip_code = str(prop.get("zip_code") or "").strip()
-                list_price = prop.get("list_price") or 0
-                desc = str(prop.get("text") or "").strip()
-
-                if not street or len(street) < 5:
-                    continue
-
-                city_zip = f"{city_val}, TX {zip_code}".strip()
-                owner_email, resolved_name = lookup_owner_email_by_address(street, city_zip)
-
-                if "@" in owner_email:
-                    tag = "FSBO/Fixer" if prop in fsbo_or_fixer else "Active TX Listing"
-                    enriched_leads.append({
-                        "address": street,
-                        "city": f"{city_val}, TX",
-                        "list_price": list_price,
-                        "owner_name": resolved_name or "Property Owner",
-                        "owner_email": owner_email,
-                        "source": f"HomeHarvest ({tag})",
-                        "notes": desc[:200],
-                    })
-                time.sleep(0.5)
-        except Exception as e:
-            print(f"HomeHarvest fetch error ({city_state}):", e)
+        if "@" in owner_email:
+            enriched_leads.append({
+                "address": street,
+                "city": f"{city_val}, TX",
+                "list_price": list_price,
+                "owner_name": resolved_name or "Property Owner",
+                "owner_email": owner_email,
+                "source": f"{source_name} + SkipTrace",
+                "notes": str(prop.get("statusText") or prop.get("description") or "Active TX Listing")[:200],
+            })
+        time.sleep(0.5)
 
     return enriched_leads
-
 
 def fetch_craigslist_fsbo():
     """Fetches Texas FSBO listings across Craigslist and skip-traces addresses if email is missing."""
