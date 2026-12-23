@@ -379,9 +379,12 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
             })
         time.sleep(0.5)
 
-    return enriched_leads
-    def fetch_craigslist_fsbo():
+       return enriched_leads
+
+
+def fetch_craigslist_fsbo():
     """Fetches Texas FSBO listings across Craigslist and skip-traces addresses if email is missing."""
+
     tx_cities = [
         ("houston", "Houston, TX"),
         ("dallas", "Dallas, TX"),
