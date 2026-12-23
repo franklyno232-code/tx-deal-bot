@@ -366,7 +366,6 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
 
         city_zip = f"{city_val}, TX {zip_code}".strip()
         owner_email, resolved_name = lookup_owner_email_by_address(street, city_zip)
-
         if "@" in owner_email:
             enriched_leads.append({
                 "address": street,
@@ -379,10 +378,11 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
             })
         time.sleep(0.5)
 
-       return enriched_leads
+    return enriched_leads
+
 
 def fetch_craigslist_fsbo():
-    """
+ """
     Combines Free Craigslist TX FSBO + Apify Zillow/Realtor TX Listings + Skip-Tracing
     and returns (fsbo_items, len(fsbo_items)) in the exact string format Gemini expects.
     """
