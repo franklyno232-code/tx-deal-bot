@@ -25,9 +25,16 @@ client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
-# Store these in your server Environment Variables (regenerate both keys after testing)
-RAPIDAPI_KEY = os.environ.get("RAPIDAPI_KEY", "YOUR_NEW_RAPIDAPI_KEY")
-APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "YOUR_NEW_APIFY_TOKEN")
+import xml.etree.ElementTree as ET
+
+# API Keys & Apify Actor IDs
+RAPIDAPI_KEY = os.environ.get("RAPIDAPI_KEY", "f85094460dmsh8c802031af9d86dp141cb6jsn01dc6bbf55f0").strip()
+APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "apify_api_UoyYY3Qpw0xRSDwlX6PamhIpfcVfpZ1Xzh1W").strip()
+APIFY_TOKENS_LIST = [t.strip() for t in APIFY_TOKEN.split(",") if t.strip()]
+
+APIFY_ZILLOW_ACTOR = "maxcopell~zillow-scraper"
+APIFY_REALTOR_ACTOR = "memo23~realtor-scraper"
+APIFY_SKIP_TRACE_ACTOR = "h1FbXM6idHvmdNb62"
 
 BUYER_LEGAL_NAME = "Somtoochukwu Alexander Okeke"
 SENDER_SHORT_NAME = "Alex"
@@ -43,16 +50,12 @@ NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
 SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
 IMAP_HOST = dec("aW1hcC5nbWFpbC5jb20=")
 
-# Base64-decoded API hosts & URLs so links never get broken
+# Base64-decoded API hosts & URLs so links never get altered
 RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
 APIFY_ACTS_BASE = dec("aHR0cHM6Ly9hcGkuYXBpZnkuY29tL3YyL2FjdHM=")
 ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
 REALTOR_BASE = dec("aHR0cHM6Ly93d3cucmVhbHRvci5jb20=")
-
-# Apify Actor IDs (tilde ~ is required by Apify REST API for username~actor-name)
-APIFY_ZILLOW_ACTOR = "maxcopell~zillow-scraper"
-APIFY_REALTOR_ACTOR = "memo23~realtor-scraper"
-APIFY_SKIP_TRACE_ACTOR = "h1FbXM6idHvmdNb62"
+RSS_NS = dec("aHR0cDovL3B1cmwub3JnL3Jzcy8xLjAv")
 
 BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -117,7 +120,6 @@ def _clean_owner_name(raw_name: str) -> str:
 
 
 def _fetch_rapidapi_person_email(person_id: str) -> str:
-    """Step 2B: Uses the 'ID' from RapidAPI to pull the homeowner's direct email via /personDetailsByID."""
     if not person_id or not RAPIDAPI_KEY:
         return ""
     headers = {
@@ -146,42 +148,39 @@ def _fetch_rapidapi_person_email(person_id: str) -> str:
 
 
 def _lookup_via_apify(street: str, citystatezip: str) -> tuple[str, str]:
-    """Backup Step 2: Uses Apify one-api/skip-trace (h1FbXM6idHvmdNb62) if RapidAPI has no email."""
-    if not APIFY_TOKEN:
+    if not APIFY_TOKENS_LIST:
         return "", ""
-    try:
-        url = f"{APIFY_ACTS_BASE}/{APIFY_SKIP_TRACE_ACTOR}/run-sync-get-dataset-items?token={APIFY_TOKEN}"
-        full_address = f"{street}, {citystatezip}".strip()
-        payload = {"street_citystatezip": [full_address], "max_results": 1}
-        res = requests.post(url, json=payload, timeout=60)
-        if res.status_code not in (200, 201):
-            log_activity("DEBUG_ERROR", "Apify SkipTrace HTTP Error", f"{res.status_code}: {res.text[:150]}")
-            return "", ""
-        items = res.json()
-        if not items or not isinstance(items, list):
-            return "", ""
-        top = items[0]
-        emails = extract_valid_emails(json.dumps(top))
-        name = f"{top.get('First Name', '')} {top.get('Last Name', '')}".strip() or top.get("name") or ""
-        return (emails[0] if emails else ""), _clean_owner_name(name)
-    except Exception as e:
-        log_activity("DEBUG_ERROR", "Apify SkipTrace Exception", str(e))
-        return "", ""
+    full_address = f"{street}, {citystatezip}".strip()
+    payload = {"street_citystatezip": [full_address], "max_results": 1}
+
+    for idx, token in enumerate(APIFY_TOKENS_LIST):
+        try:
+            url = f"{APIFY_ACTS_BASE}/{APIFY_SKIP_TRACE_ACTOR}/run-sync-get-dataset-items?token={token}"
+            res = requests.post(url, json=payload, timeout=60)
+            if res.status_code in (401, 402, 429):
+                log_activity("DEBUG_ERROR", f"Apify Token #{idx+1} Exhausted/Invalid", f"HTTP {res.status_code}")
+                continue
+            if res.status_code not in (200, 201):
+                continue
+            items = res.json()
+            if not items or not isinstance(items, list):
+                continue
+            top = items[0]
+            emails = extract_valid_emails(json.dumps(top))
+            name = f"{top.get('First Name', '')} {top.get('Last Name', '')}".strip() or top.get("name") or ""
+            return (emails[0] if emails else ""), _clean_owner_name(name)
+        except Exception as e:
+            print(f"Apify token #{idx+1} skip-trace error:", e)
+    return "", ""
 
 
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
-    """
-    Main Step 2 Skip-Tracer:
-    Queries RapidAPI /search/byaddress -> checks 'EmailAddresses' or 'ID' (/personDetailsByID).
-    Falls back to Apify Skip-Trace Actor automatically if needed.
-    """
     formatted_name = _clean_owner_name(owner_name)
     if not address:
         return "", formatted_name
 
     citystatezip = city if "TX" in city.upper() else f"{city}, TX"
 
-    # 1. Primary: RapidAPI Skip Tracing Working API
     if RAPIDAPI_KEY:
         try:
             url = f"https://{RAPIDAPI_HOST}/search/byaddress"
@@ -226,56 +225,93 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         except Exception as e:
             print("RapidAPI address lookup error:", e)
 
-    # 2. Backup: Apify Skip Trace
     apify_email, apify_name = _lookup_via_apify(address.strip(), citystatezip.strip())
     if apify_email:
         return apify_email, (apify_name or formatted_name)
 
     return "", formatted_name
+
+
+def _fetch_craigslist_tx_fsbo(city_state: str) -> list:
+    city_map = {
+        "Houston, TX": "houston",
+        "Dallas, TX": "dallas",
+        "San Antonio, TX": "sanantonio",
+        "Austin, TX": "austin",
+        "Fort Worth, TX": "dallas",
+        "Plano, TX": "dallas",
+        "Arlington, TX": "dallas",
+    }
+    sub = city_map.get(city_state, "houston")
+    rss_url = f"https://{sub}.craigslist.org/search/rea?purveyor=owner&format=rss"
+    listings = []
+    try:
+        res = requests.get(rss_url, headers=BROWSER_HEADERS, timeout=20)
+        if res.status_code != 200:
+            return []
+        root = ET.fromstring(res.text)
+        item_tag = f"{{{RSS_NS}}}item"
+        title_tag = f"{{{RSS_NS}}}title"
+        desc_tag = f"{{{RSS_NS}}}description"
+        for item in root.findall(f".//{item_tag}")[:15]:
+            title = item.findtext(title_tag) or ""
+            desc = item.findtext(desc_tag) or ""
+            addr_match = re.search(
+                r"\b(\d{2,6}\s+[A-Za-z0-9\s]{3,30}\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Cir|Pkwy|Trl))\b",
+                f"{title} {desc}",
+                re.IGNORECASE,
+            )
+            if addr_match:
+                price_match = re.search(r"\$([0-9,]{5,9})", title)
+                price = int(price_match.group(1).replace(",", "")) if price_match else 0
+                listings.append({
+                    "addressStreet": addr_match.group(1).strip(),
+                                        "addressCity": city_state.split(",")[0].strip(),
+                    "price": price,
+                    "statusText": f"Craigslist FSBO: {title[:120]}",
+                })
+    except Exception as e:
+        print("Craigslist RSS error:", e)
+    return listings
+
+
 def _fetch_listings_from_apify(city_state: str) -> tuple[list, str]:
-    """
-    Step 1: Tries maxcopell/zillow-scraper first, then falls back to memo23/realtor-scraper.
-    Returns (raw_items_list, source_label).
-    """
+    if not APIFY_TOKENS_LIST:
+        return [], "No Valid Apify Token"
+
     city_only = city_state.split(",")[0].strip()
     city_slug = city_only.lower().replace(" ", "-")
 
-    # 1A. Primary: Zillow FSBO Scraper (maxcopell~zillow-scraper)
-    try:
-        z_url = f"{APIFY_ACTS_BASE}/{APIFY_ZILLOW_ACTOR}/run-sync-get-dataset-items?token={APIFY_TOKEN}"
-        z_search = f"{ZILLOW_BASE}/{city_slug}-tx/fsbo/"
-        res = requests.post(z_url, json={"searchUrls": [{"url": z_search}], "maxItems": 10}, timeout=90)
-        if res.status_code in (200, 201):
-            items = res.json()
-            if items and isinstance(items, list):
-                return items, "Zillow FSBO"
-        else:
-            log_activity("DEBUG_ERROR", "Zillow Actor HTTP Error", f"{res.status_code}: {res.text[:150]}")
-    except Exception as e:
-        log_activity("DEBUG_ERROR", "Zillow Actor Exception", str(e))
+    for idx, token in enumerate(APIFY_TOKENS_LIST):
+        try:
+            z_url = f"{APIFY_ACTS_BASE}/{APIFY_ZILLOW_ACTOR}/run-sync-get-dataset-items?token={token}"
+            z_search = f"{ZILLOW_BASE}/{city_slug}-tx/fsbo/"
+            res = requests.post(z_url, json={"searchUrls": [{"url": z_search}], "maxItems": 10}, timeout=90)
+            if res.status_code in (200, 201):
+                items = res.json()
+                if items and isinstance(items, list):
+                    return items, "Zillow FSBO"
+            elif res.status_code in (401, 402, 429):
+                log_activity("DEBUG_ERROR", f"Zillow Token #{idx+1} Error", f"HTTP {res.status_code}")
+                continue
+        except Exception as e:
+            print("Zillow Actor error:", e)
 
-    # 1B. Backup: Realtor.com Scraper (memo23~realtor-scraper)
-    try:
-        r_url = f"{APIFY_ACTS_BASE}/{APIFY_REALTOR_ACTOR}/run-sync-get-dataset-items?token={APIFY_TOKEN}"
-        r_search = f"{REALTOR_BASE}/realestateandhomes-search/{city_only.replace(' ', '-')}_TX"
-        res = requests.post(r_url, json={"startUrls": [{"url": r_search}], "maxItems": 10}, timeout=90)
-        if res.status_code in (200, 201):
-            items = res.json()
-            if items and isinstance(items, list):
-                return items, "Realtor.com"
-        else:
-            log_activity("DEBUG_ERROR", "Realtor Actor HTTP Error", f"{res.status_code}: {res.text[:150]}")
-    except Exception as e:
-        log_activity("DEBUG_ERROR", "Realtor Actor Exception", str(e))
+        try:
+            r_url = f"{APIFY_ACTS_BASE}/{APIFY_REALTOR_ACTOR}/run-sync-get-dataset-items?token={token}"
+            r_search = f"{REALTOR_BASE}/realestateandhomes-search/{city_only.replace(' ', '-')}_TX"
+            res = requests.post(r_url, json={"startUrls": [{"url": r_search}], "maxItems": 10}, timeout=90)
+            if res.status_code in (200, 201):
+                items = res.json()
+                if items and isinstance(items, list):
+                    return items, "Realtor.com"
+        except Exception as e:
+            print("Realtor Actor error:", e)
 
     return [], "None"
+
+
 def fetch_tx_for_sale_and_skip_trace(limit=10):
-    """
-    Full Pipeline:
-    1. Fetches Texas listings via Zillow Actor (primary) or Realtor Actor (backup).
-    2. Normalizes street/city/zip across both scraper formats.
-    3. Skip-traces each property via RapidAPI -> Apify for direct owner email.
-    """
     enriched_leads = []
     target_cities = [
         "Houston, TX",
@@ -289,7 +325,12 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
     random.shuffle(target_cities)
     city_state = target_cities[0]
 
-    listings, source_name = _fetch_listings_from_apify(city_state)
+    listings = _fetch_craigslist_tx_fsbo(city_state)
+    source_name = "Craigslist FSBO"
+
+    if not listings:
+        listings, source_name = _fetch_listings_from_apify(city_state)
+
     log_activity("DEBUG_INFO", f"Step 1 ({source_name}): {len(listings)} properties in {city_state}", "Running skip-trace...")
 
     if not listings:
@@ -299,7 +340,6 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
         if len(enriched_leads) >= limit:
             break
 
-        # Handle both Zillow and Realtor JSON schemas safely
         loc = prop.get("location", {}).get("address", {}) if isinstance(prop.get("location"), dict) else {}
         street = str(
             prop.get("addressStreet")
@@ -340,8 +380,7 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
         time.sleep(0.5)
 
     return enriched_leads
-
-def fetch_craigslist_fsbo():
+    def fetch_craigslist_fsbo():
     """Fetches Texas FSBO listings across Craigslist and skip-traces addresses if email is missing."""
     tx_cities = [
         ("houston", "Houston, TX"),
