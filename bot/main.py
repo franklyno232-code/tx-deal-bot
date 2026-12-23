@@ -382,7 +382,7 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
 
 
 def fetch_craigslist_fsbo():
- """
+    """
     Combines Free Craigslist TX FSBO + Apify Zillow/Realtor TX Listings + Skip-Tracing
     and returns (fsbo_items, len(fsbo_items)) in the exact string format Gemini expects.
     """
