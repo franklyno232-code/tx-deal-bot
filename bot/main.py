@@ -381,10 +381,11 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
 
        return enriched_leads
 
-
 def fetch_craigslist_fsbo():
-    """Fetches Texas FSBO listings across Craigslist and skip-traces addresses if email is missing."""
-
+    """
+    Combines Free Craigslist TX FSBO + Apify Zillow/Realtor TX Listings + Skip-Tracing
+    and returns (fsbo_items, len(fsbo_items)) in the exact string format Gemini expects.
+    """
     tx_cities = [
         ("houston", "Houston, TX"),
         ("dallas", "Dallas, TX"),
@@ -404,6 +405,7 @@ def fetch_craigslist_fsbo():
         "century 21", "keller williams", "re/max", "exp realty"
     ]
 
+    # 1. Free Craigslist TX FSBO RSS + Skip-Trace
     for subdomain, city_label in tx_cities[:6]:
         try:
             rss_url = f"https://{subdomain}.craigslist.org/search/reo?format=rss&purveyor=owner"
@@ -450,8 +452,18 @@ def fetch_craigslist_fsbo():
         except Exception as e:
             print(f"FSBO RSS error ({subdomain}):", e)
 
-    return fsbo_items, len(fsbo_items)
+    # 2. Apify Zillow FSBO + Realtor.com + RapidAPI/Apify Skip-Trace Pipeline
+    if len(fsbo_items) < 10:
+        try:
+            api_leads = fetch_tx_for_sale_and_skip_trace(limit=10)
+            for lead in api_leads:
+                fsbo_items.append(
+                    f"City: {lead['city']} | Owner: {lead['owner_name']} | Title: {lead['address']} (${lead['list_price']}) | URL: {lead['source']} | Detected Owner Email: {lead['owner_email']} | Notes: {lead['notes']}"
+                )
+        except Exception as e:
+            log_activity("DEBUG_ERROR", "Apify Pipeline Bridge Error", str(e))
 
+    return fsbo_items, len(fsbo_items)
 
 def build_satellite_url(lon, lat):
     delta = 0.00045
