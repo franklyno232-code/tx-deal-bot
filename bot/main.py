@@ -29,7 +29,7 @@ import xml.etree.ElementTree as ET
 
 # API Keys & Apify Actor IDs
 RAPIDAPI_KEY = os.environ.get("RAPIDAPI_KEY", "f85094460dmsh8c802031af9d86dp141cb6jsn01dc6bbf55f0").strip()
-APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "apify_api_UoyYY3Qpw0xRSDwlX6PamhIpfcVfpZ1Xzh1W").strip()
+APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "apify_api_LTtpMuShNPZYXbVOawHioLAnqjk4HA0xlnPY").strip()
 APIFY_TOKENS_LIST = [t.strip() for t in APIFY_TOKEN.split(",") if t.strip()]
 
 APIFY_ZILLOW_ACTOR = "maxcopell~zillow-scraper"
