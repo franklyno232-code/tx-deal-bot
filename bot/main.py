@@ -263,8 +263,7 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
                 log_activity("DEBUG_ERROR", "Decodo HTTP Error", f"HTTP {res.status_code}")
         except Exception as e:
             log_activity("DEBUG_ERROR", "Decodo Exception", str(e))
-
-        if not FIRECRAWL_API_KEY and not DECODO_PROXY_URL:
+    if not FIRECRAWL_API_KEY and not DECODO_PROXY_URL:
         log_activity("DEBUG_ERROR", "Missing Step 1 Secrets", "Both FIRECRAWL_API_KEY and DECODO_PROXY_URL are empty in env!")
 
     return [], "None"
