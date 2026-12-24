@@ -257,7 +257,7 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
                         "price": 0,
                         "statusText": "Zillow FSBO (Decodo Proxy)",
                     })
-                                if listings:
+                if listings:
                     return listings, "Decodo FSBO"
             else:
                 log_activity("DEBUG_ERROR", "Decodo HTTP Error", f"HTTP {res.status_code}")
