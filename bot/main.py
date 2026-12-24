@@ -192,16 +192,14 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
 
 def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     """
-    Step 1 House Discovery (No Apify):
-    1. Uses Firecrawl /v2/scrape to pull active Texas FSBO listings from Zillow.
-    2. Falls back to Decodo Scraping API / Proxy if Firecrawl is empty or unavailable.
+    Step 1 House Discovery:
+    Uses Firecrawl v2 Structured JSON Extraction to pull active TX FSBO addresses & prices directly.
     """
     city_only = city_state.split(",")[0].strip()
     city_slug = city_only.lower().replace(" ", "-")
     target_url = f"{ZILLOW_BASE}/{city_slug}-tx/fsbo/"
     listings = []
 
-    # 1A. Primary: Firecrawl v2
     if FIRECRAWL_API_KEY:
         try:
             fc_res = requests.post(
@@ -212,72 +210,55 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
                 },
                 json={
                     "url": target_url,
-                    "formats": ["markdown"],
-                    "onlyMainContent": True,
+                    "formats": [
+                        {
+                            "type": "json",
+                            "prompt": "Extract all For Sale By Owner (FSBO) houses listed on this page with their street address, city, zip code, and numeric asking price.",
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "listings": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "street": {"type": "string"},
+                                                "city": {"type": "string"},
+                                                "zip": {"type": "string"},
+                                                "price": {"type": "number"},
+                                            },
+                                            "required": ["street"],
+                                        },
+                                    }
+                                },
+                                "required": ["listings"],
+                            },
+                        }
+                    ],
                 },
-                timeout=60,
+                timeout=90,
             )
             if fc_res.status_code == 200:
-                md_text = fc_res.json().get("data", {}).get("markdown", "")
-                matches = re.findall(
-                    r"(\d{2,6}\s+[A-Za-z0-9\s]{3,35}\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Cir|Pkwy|Trl))\b[^$\n]{0,40}\$([0-9,]{5,9})",
-                    md_text,
-                    re.IGNORECASE,
-                )
-                for street_raw, price_raw in matches[:12]:
-                    listings.append({
-                        "addressStreet": street_raw.strip(),
-                        "addressCity": city_only,
-                        "price": int(price_raw.replace(",", "")),
-                        "statusText": "Zillow FSBO (Firecrawl)",
-                    })
+                payload = fc_res.json().get("data", {})
+                extracted = payload.get("json", {}).get("listings", [])
+                for item in extracted[:12]:
+                    street_raw = str(item.get("street") or "").strip()
+                    if len(street_raw) >= 5:
+                        listings.append({
+                            "addressStreet": street_raw,
+                            "addressCity": str(item.get("city") or city_only).strip(),
+                            "addressZipcode": str(item.get("zip") or "").strip(),
+                            "price": item.get("price") or 0,
+                            "statusText": "Zillow FSBO (Firecrawl JSON)",
+                        })
                 if listings:
                     return listings, "Firecrawl FSBO"
+                else:
+                    log_activity("DEBUG_INFO", f"Firecrawl 200 OK ({city_state})", f"Raw keys: {list(payload.keys())}")
             else:
                 log_activity("DEBUG_ERROR", "Firecrawl HTTP Error", f"{fc_res.status_code}: {fc_res.text[:140]}")
         except Exception as e:
             log_activity("DEBUG_ERROR", "Firecrawl Exception", str(e))
-
-    # 1B. Backup: Decodo (supports both http:// proxy URLs and raw Decodo Scraping API keys)
-    if DECODO_PROXY_URL:
-        try:
-            if DECODO_PROXY_URL.startswith("http"):
-                proxies = {"http": DECODO_PROXY_URL, "https": DECODO_PROXY_URL}
-                res = requests.get(target_url, headers=BROWSER_HEADERS, proxies=proxies, timeout=30)
-                raw_text = res.text if res.status_code == 200 else ""
-            else:
-                res = requests.post(
-                    DECODO_SCRAPE_URL,
-                    headers={
-                        "Authorization": f"Basic {DECODO_PROXY_URL}",
-                        "Content-Type": "application/json",
-                    },
-                    json={"url": target_url, "headless": "html"},
-                    timeout=60,
-                )
-                raw_text = res.text if res.status_code == 200 else ""
-
-            if res.status_code == 200 and raw_text:
-                matches = re.findall(
-                    r"(\d{2,6}\s+[A-Za-z0-9\s]{3,35}\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Cir|Pkwy|Trl))\b",
-                    res.text,
-                    re.IGNORECASE,
-                )
-                for street_raw in list(dict.fromkeys(matches))[:12]:
-                    listings.append({
-                        "addressStreet": street_raw.strip(),
-                        "addressCity": city_only,
-                        "price": 0,
-                        "statusText": "Zillow FSBO (Decodo Proxy)",
-                    })
-                if listings:
-                    return listings, "Decodo FSBO"
-            else:
-                log_activity("DEBUG_ERROR", "Decodo HTTP Error", f"HTTP {res.status_code}")
-        except Exception as e:
-            log_activity("DEBUG_ERROR", "Decodo Exception", str(e))
-    if not FIRECRAWL_API_KEY and not DECODO_PROXY_URL:
-        log_activity("DEBUG_ERROR", "Missing Step 1 Secrets", "Both FIRECRAWL_API_KEY and DECODO_PROXY_URL are empty in env!")
 
     return [], "None"
 
