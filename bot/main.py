@@ -127,22 +127,27 @@ def _fetch_rapidapi_person_email(person_id: str) -> str:
                     valid = extract_valid_emails(json.dumps(direct_list))
                     if valid:
                         return valid[0]
-            emails = extract_valid_emails(json.dumps(data))
+                       emails = extract_valid_emails(json.dumps(data))
             if emails:
                 return emails[0]
         except Exception as e:
             print(f"RapidAPI {endpoint} error ({person_id}):", e)
     return ""
 
+_logged_rapidapi_sample = False
+
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
     """
     Main Step 2 Skip-Tracer (RapidAPI):
     Queries /search/byaddress -> checks 'EmailAddresses' or 'ID' (/personDetailsByID).
     """
+    global _logged_rapidapi_sample
     formatted_name = _clean_owner_name(owner_name)
     if not address or not RAPIDAPI_KEY:
         return "", formatted_name
 
+    # Strip duplicate city/state/zip if Firecrawl returned a full address in 'street'
+    clean_street = address.split(",")[0].strip()
     citystatezip = city if "TX" in city.upper() else f"{city}, TX"
 
     try:
@@ -152,18 +157,22 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
             "x-rapidapi-host": RAPIDAPI_HOST,
         }
         params = {
-            "street": address.strip(),
+            "street": clean_street,
             "citystatezip": citystatezip.strip(),
         }
         res = requests.get(url, headers=headers, params=params, timeout=15)
         if res.status_code == 200:
             data = res.json()
+            if not _logged_rapidapi_sample:
+                _logged_rapidapi_sample = True
+                log_activity("DEBUG_INFO", f"RapidAPI Sample ({clean_street})", json.dumps(data)[:240])
+
             people = data.get("Records") or data.get("PeopleDetails") or data.get("results") or []
             if people and isinstance(people, list):
                 top_match = people[0]
                 api_name = top_match.get("Name") or top_match.get("name") or formatted_name
 
-                email_list = top_match.get("EmailAddresses") or []
+                email_list = top_match.get("EmailAddresses") or top_match.get("Emails") or []
                 if email_list and isinstance(email_list, list):
                     valid = extract_valid_emails(json.dumps(email_list))
                     if valid:
@@ -189,7 +198,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         print("RapidAPI address lookup error:", e)
 
     return "", formatted_name
-
+ 
 def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     """
     Step 1 House Discovery:
