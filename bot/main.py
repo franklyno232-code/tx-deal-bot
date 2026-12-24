@@ -106,22 +106,26 @@ def _clean_owner_name(raw_name: str) -> str:
     clean = re.sub(r"\s+", " ", clean)
     return clean.title() if clean else "Property Owner"
 
+
 def _fetch_rapidapi_person_email(person_id: str) -> str:
-    """Step 2B: Uses the Person ID / Link from PeopleDetails to pull the homeowner's direct email via /person_details_by_ID."""
+    """Step 2B: Uses the Person ID / Link from PeopleDetails to pull the homeowner's direct email."""
+    global _logged_step2_debug
     if not person_id or not RAPIDAPI_KEY:
         return ""
     headers = {
         "x-rapidapi-key": RAPIDAPI_KEY,
         "x-rapidapi-host": RAPIDAPI_HOST,
     }
-    # If 'Link' URL was passed, extract the trailing ID slug (e.g. ..._id_G12345)
     clean_id = person_id.rstrip("/").split("/")[-1] if "http" in person_id else person_id
 
     for endpoint in ("/person_details_by_ID", "/personDetailsByID"):
-        for param_key in ("peo_id", "id"):
+        for param_key in ("peo_id", "id", "person_id", "link"):
             try:
+                val = person_id if param_key == "link" else clean_id
                 url = f"https://{RAPIDAPI_HOST}{endpoint}"
-                res = requests.get(url, headers=headers, params={param_key: clean_id}, timeout=15)
+                res = requests.get(url, headers=headers, params={param_key: val}, timeout=15)
+                if not _logged_step2_debug:
+                    log_activity("DEBUG_INFO", f"Step 2B ({endpoint}?{param_key})", f"HTTP {res.status_code}: {res.text[:160]}")
                 if res.status_code != 200:
                     continue
                 data = res.json()
@@ -133,10 +137,7 @@ def _fetch_rapidapi_person_email(person_id: str) -> str:
     return ""
 
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
-    """
-    Main Step 2 Skip-Tracer (RapidAPI):
-    Reads 'PeopleDetails' list -> checks for email -> calls /person_details_by_ID for direct email.
-    """
+    global _logged_step2_debug
     formatted_name = _clean_owner_name(owner_name)
     if not address or not RAPIDAPI_KEY:
         return "", formatted_name
@@ -157,17 +158,20 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         res = requests.get(url, headers=headers, params=params, timeout=15)
         if res.status_code == 200:
             data = res.json()
-            # 'Records' is an int count (24); the actual array is 'PeopleDetails'
             people = data.get("PeopleDetails") or []
             if not people and isinstance(data.get("Records"), list):
                 people = data.get("Records")
 
             if people and isinstance(people, list):
                 top_match = people[0]
+                if not _logged_step2_debug:
+                    log_activity("DEBUG_INFO", "PeopleDetails[0] Keys", json.dumps(top_match)[:220])
+
                 api_name = top_match.get("Name") or top_match.get("name") or formatted_name
 
                 direct_emails = extract_valid_emails(json.dumps(top_match))
                 if direct_emails:
+                    _logged_step2_debug = True
                     return direct_emails[0], _clean_owner_name(api_name)
 
                 person_id = (
@@ -179,8 +183,10 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                 )
                 if person_id:
                     detail_email = _fetch_rapidapi_person_email(str(person_id))
+                    _logged_step2_debug = True
                     if detail_email:
                         return detail_email, _clean_owner_name(api_name)
+                _logged_step2_debug = True
         else:
             log_activity("DEBUG_ERROR", "RapidAPI HTTP Error", f"{res.status_code}: {res.text[:140]}")
     except Exception as e:
