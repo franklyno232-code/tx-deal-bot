@@ -107,46 +107,40 @@ def _clean_owner_name(raw_name: str) -> str:
     return clean.title() if clean else "Property Owner"
 
 def _fetch_rapidapi_person_email(person_id: str) -> str:
-    """Step 2B: Uses the 'ID' from RapidAPI to pull the homeowner's direct email via /personDetailsByID."""
+    """Step 2B: Uses the Person ID / Link from PeopleDetails to pull the homeowner's direct email via /person_details_by_ID."""
     if not person_id or not RAPIDAPI_KEY:
         return ""
     headers = {
         "x-rapidapi-key": RAPIDAPI_KEY,
         "x-rapidapi-host": RAPIDAPI_HOST,
     }
-    for endpoint in ("/personDetailsByID", "/search/detailsbyID"):
-        try:
-            url = f"https://{RAPIDAPI_HOST}{endpoint}"
-            res = requests.get(url, headers=headers, params={"id": person_id}, timeout=15)
-            if res.status_code != 200:
-                continue
-            data = res.json()
-            if isinstance(data, dict):
-                direct_list = data.get("EmailAddresses") or []
-                if direct_list and isinstance(direct_list, list):
-                    valid = extract_valid_emails(json.dumps(direct_list))
-                    if valid:
-                        return valid[0]
-            emails = extract_valid_emails(json.dumps(data))
-            if emails:
-                return emails[0]
-        except Exception as e:
-            print(f"RapidAPI {endpoint} error ({person_id}):", e)
-    return ""
+    # If 'Link' URL was passed, extract the trailing ID slug (e.g. ..._id_G12345)
+    clean_id = person_id.rstrip("/").split("/")[-1] if "http" in person_id else person_id
 
-_logged_rapidapi_sample = False
+    for endpoint in ("/person_details_by_ID", "/personDetailsByID"):
+        for param_key in ("peo_id", "id"):
+            try:
+                url = f"https://{RAPIDAPI_HOST}{endpoint}"
+                res = requests.get(url, headers=headers, params={param_key: clean_id}, timeout=15)
+                if res.status_code != 200:
+                    continue
+                data = res.json()
+                emails = extract_valid_emails(json.dumps(data))
+                if emails:
+                    return emails[0]
+            except Exception as e:
+                print(f"RapidAPI {endpoint} error ({clean_id}):", e)
+    return ""
 
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
     """
     Main Step 2 Skip-Tracer (RapidAPI):
-    Queries /search/byaddress -> checks 'EmailAddresses' or 'ID' (/personDetailsByID).
+    Reads 'PeopleDetails' list -> checks for email -> calls /person_details_by_ID for direct email.
     """
-    global _logged_rapidapi_sample
     formatted_name = _clean_owner_name(owner_name)
     if not address or not RAPIDAPI_KEY:
         return "", formatted_name
 
-    # Strip duplicate city/state/zip if Firecrawl returned a full address in 'street'
     clean_street = address.split(",")[0].strip()
     citystatezip = city if "TX" in city.upper() else f"{city}, TX"
 
@@ -163,30 +157,25 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         res = requests.get(url, headers=headers, params=params, timeout=15)
         if res.status_code == 200:
             data = res.json()
-            if not _logged_rapidapi_sample:
-                _logged_rapidapi_sample = True
-                log_activity("DEBUG_INFO", f"RapidAPI Sample ({clean_street})", json.dumps(data)[:240])
+            # 'Records' is an int count (24); the actual array is 'PeopleDetails'
+            people = data.get("PeopleDetails") or []
+            if not people and isinstance(data.get("Records"), list):
+                people = data.get("Records")
 
-            people = data.get("Records") or data.get("PeopleDetails") or data.get("results") or []
             if people and isinstance(people, list):
                 top_match = people[0]
                 api_name = top_match.get("Name") or top_match.get("name") or formatted_name
-
-                email_list = top_match.get("EmailAddresses") or top_match.get("Emails") or []
-                if email_list and isinstance(email_list, list):
-                    valid = extract_valid_emails(json.dumps(email_list))
-                    if valid:
-                        return valid[0], _clean_owner_name(api_name)
 
                 direct_emails = extract_valid_emails(json.dumps(top_match))
                 if direct_emails:
                     return direct_emails[0], _clean_owner_name(api_name)
 
                 person_id = (
-                    top_match.get("ID")
-                    or top_match.get("Person ID")
+                    top_match.get("Person ID")
+                    or top_match.get("ID")
                     or top_match.get("peo_id")
                     or top_match.get("id")
+                    or top_match.get("Link")
                 )
                 if person_id:
                     detail_email = _fetch_rapidapi_person_email(str(person_id))
