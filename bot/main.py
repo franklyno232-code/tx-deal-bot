@@ -127,7 +127,7 @@ def _fetch_rapidapi_person_email(person_id: str) -> str:
                     valid = extract_valid_emails(json.dumps(direct_list))
                     if valid:
                         return valid[0]
-                       emails = extract_valid_emails(json.dumps(data))
+            emails = extract_valid_emails(json.dumps(data))
             if emails:
                 return emails[0]
         except Exception as e:
