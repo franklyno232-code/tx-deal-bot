@@ -16,7 +16,8 @@ jobs:
       - run: pip install -r bot/requirements.txt
       - env:
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
-          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          DECODO_PROXY_URL: ${{ secrets.DECODO_PROXY_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
