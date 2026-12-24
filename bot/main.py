@@ -267,7 +267,7 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
 
 def fetch_tx_for_sale_and_skip_trace(limit=10):
     """
-    Step 1: Firecrawl / Decodo finds TX FSBO street addresses.
+    Step 1: Firecrawl / Decodo finds TX FSBO street addresses + zip codes.
     Step 2: RapidAPI skip-traces each address for the homeowner's direct email.
     """
     enriched_leads = []
@@ -289,7 +289,7 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
     if not listings:
         return []
 
-     for prop in listings:
+    for prop in listings:
         if len(enriched_leads) >= limit:
             break
         street = str(prop.get("addressStreet") or "").strip()
@@ -304,7 +304,7 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
         owner_email, resolved_name = lookup_owner_email_by_address(street, city_zip)
         if "@" in owner_email:
             enriched_leads.append({
-             "address": street,
+                "address": street,
                 "city": f"{city_val}, TX",
                 "list_price": list_price,
                 "owner_name": resolved_name or "Property Owner",
@@ -315,7 +315,6 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
         time.sleep(0.5)
 
     return enriched_leads
-
                     
 def fetch_craigslist_fsbo():
     """
