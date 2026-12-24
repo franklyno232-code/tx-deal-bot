@@ -289,20 +289,22 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
     if not listings:
         return []
 
-    for prop in listings:
+     for prop in listings:
         if len(enriched_leads) >= limit:
             break
         street = str(prop.get("addressStreet") or "").strip()
         city_val = str(prop.get("addressCity") or city_state.split(",")[0]).strip()
+        zip_code = str(prop.get("addressZipcode") or prop.get("zip") or "").strip()
         list_price = prop.get("price") or 0
 
         if not street or len(street) < 5:
             continue
 
-        owner_email, resolved_name = lookup_owner_email_by_address(street, f"{city_val}, TX")
+        city_zip = f"{city_val}, TX {zip_code}".strip()
+        owner_email, resolved_name = lookup_owner_email_by_address(street, city_zip)
         if "@" in owner_email:
             enriched_leads.append({
-                "address": street,
+             "address": street,
                 "city": f"{city_val}, TX",
                 "list_price": list_price,
                 "owner_name": resolved_name or "Property Owner",
