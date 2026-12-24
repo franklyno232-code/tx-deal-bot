@@ -26,8 +26,6 @@ GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
 import xml.etree.ElementTree as ET
-
-# Pulled strictly from GitHub Actions Secrets (no hardcoded keys)
 RAPIDAPI_KEY = os.environ.get("RAPIDAPI_KEY", "").strip()
 FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "").strip()
 DECODO_PROXY_URL = os.environ.get("DECODO_PROXY_URL", "").strip()
@@ -46,7 +44,8 @@ IMAP_HOST = dec("aW1hcC5nbWFpbC5jb20=")
 
 # Base64-decoded API hosts & URLs so links never get altered
 RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
-FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92MS9zY3JhcGU=")
+FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92Mi9zY3JhcGU=")
+DECODO_SCRAPE_URL = dec("aHR0cHM6Ly9zY3JhcGVyLWFwaS5kZWNvZG8uY29tL3YyL3NjcmFwZQ==")
 ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
 RSS_NS = dec("aHR0cDovL3B1cmwub3JnL3Jzcy8xLjAv")
 
@@ -194,15 +193,15 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
 def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     """
     Step 1 House Discovery (No Apify):
-    1. Uses Firecrawl /v1/scrape to pull active Texas FSBO listings from Zillow.
-    2. Falls back to Decodo Residential Proxy if Firecrawl is empty or unavailable.
+    1. Uses Firecrawl /v2/scrape to pull active Texas FSBO listings from Zillow.
+    2. Falls back to Decodo Scraping API / Proxy if Firecrawl is empty or unavailable.
     """
     city_only = city_state.split(",")[0].strip()
     city_slug = city_only.lower().replace(" ", "-")
     target_url = f"{ZILLOW_BASE}/{city_slug}-tx/fsbo/"
     listings = []
 
-    # 1A. Primary: Firecrawl
+    # 1A. Primary: Firecrawl v2
     if FIRECRAWL_API_KEY:
         try:
             fc_res = requests.post(
@@ -239,12 +238,26 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
         except Exception as e:
             log_activity("DEBUG_ERROR", "Firecrawl Exception", str(e))
 
-    # 1B. Backup: Decodo Residential Proxy
+    # 1B. Backup: Decodo (supports both http:// proxy URLs and raw Decodo Scraping API keys)
     if DECODO_PROXY_URL:
         try:
-            proxies = {"http": DECODO_PROXY_URL, "https": DECODO_PROXY_URL}
-            res = requests.get(target_url, headers=BROWSER_HEADERS, proxies=proxies, timeout=30)
-            if res.status_code == 200:
+            if DECODO_PROXY_URL.startswith("http"):
+                proxies = {"http": DECODO_PROXY_URL, "https": DECODO_PROXY_URL}
+                res = requests.get(target_url, headers=BROWSER_HEADERS, proxies=proxies, timeout=30)
+                raw_text = res.text if res.status_code == 200 else ""
+            else:
+                res = requests.post(
+                    DECODO_SCRAPE_URL,
+                    headers={
+                        "Authorization": f"Basic {DECODO_PROXY_URL}",
+                        "Content-Type": "application/json",
+                    },
+                    json={"url": target_url, "headless": "html"},
+                    timeout=60,
+                )
+                raw_text = res.text if res.status_code == 200 else ""
+
+            if res.status_code == 200 and raw_text:
                 matches = re.findall(
                     r"(\d{2,6}\s+[A-Za-z0-9\s]{3,35}\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Cir|Pkwy|Trl))\b",
                     res.text,
