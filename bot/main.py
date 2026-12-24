@@ -142,7 +142,8 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
     if not address or not RAPIDAPI_KEY:
         return "", formatted_name
 
-    clean_street = address.split(",")[0].strip()
+    # Strip city/zip and Apt/Unit/# suffixes so RapidAPI matches the main street address
+    clean_street = re.split(r"[,#]|\b(?:apt|unit|ste|suite|lot)\b", address, flags=re.IGNORECASE)[0].strip()
     citystatezip = city if "TX" in city.upper() else f"{city}, TX"
 
     try:
@@ -165,13 +166,13 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
             if people and isinstance(people, list):
                 top_match = people[0]
                 if not _logged_step2_debug:
-                    log_activity("DEBUG_INFO", "PeopleDetails[0] Keys", json.dumps(top_match)[:220])
+                    _logged_step2_debug = True
+                    log_activity("DEBUG_INFO", f"PeopleDetails Match ({clean_street})", json.dumps(top_match)[:230])
 
                 api_name = top_match.get("Name") or top_match.get("name") or formatted_name
 
                 direct_emails = extract_valid_emails(json.dumps(top_match))
                 if direct_emails:
-                    _logged_step2_debug = True
                     return direct_emails[0], _clean_owner_name(api_name)
 
                 person_id = (
@@ -183,10 +184,8 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                 )
                 if person_id:
                     detail_email = _fetch_rapidapi_person_email(str(person_id))
-                    _logged_step2_debug = True
                     if detail_email:
                         return detail_email, _clean_owner_name(api_name)
-                _logged_step2_debug = True
         else:
             log_activity("DEBUG_ERROR", "RapidAPI HTTP Error", f"{res.status_code}: {res.text[:140]}")
     except Exception as e:
