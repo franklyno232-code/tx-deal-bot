@@ -16,6 +16,9 @@ jobs:
       - run: pip install -r bot/requirements.txt
       - env:
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          ALTERLAB_API_KEY: ${{ secrets.ALTERLAB_API_KEY }}
+          BLITZ_API_KEY: ${{ secrets.BLITZ_API_KEY }}
+          CONTEXT_API_KEY: ${{ secrets.CONTEXT_API_KEY }}
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           DECODO_PROXY_URL: ${{ secrets.DECODO_PROXY_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
