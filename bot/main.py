@@ -22,10 +22,20 @@ from homeharvest import scrape_property
 supabase = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
+def log_activity(event_type: str, title: str, details: str = ""):
+    print(f"[{event_type}] {title}: {details}")
+    try:
+        supabase.table("activity_logs").insert({
+            "event_type": event_type,
+            "title": title,
+            "details": str(details)[:1000],
+        }).execute()
+    except Exception:
+        pass
+
 GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
-import xml.etree.ElementTree as ET
 # Pulled strictly from GitHub Actions Secrets
 RAPIDAPI_KEYS_LIST = [k.strip() for k in os.environ.get("RAPIDAPI_KEY", "").split(",") if k.strip()]
 ALTERLAB_API_KEY = os.environ.get("ALTERLAB_API_KEY", "").strip()
