@@ -1056,12 +1056,16 @@ def check_inbox_replies_and_advance():
                         f"Buyer Claimed Deal! Assignment PDF Sent to {sender_email}",
                         f"Property: {deal['address']}"
                     )
-                else:
+                              else:
                     log_activity("BUYER_REPLIED", f"Reply from Buyer {sender_email}", f"Message: {body_text[:120]}...")
-                 mail.logout()
+
+        mail.logout()
     except Exception as e:
-        print("IMAP reply check error:", e)   
+        print("IMAP reply check error:", e)
+
+
 def blast_under_contract_deals_to_buyers():
+  
     """Automatically emails up to 25 different matching cash buyers/day when a deal is marked 'Under Contract'."""
     sent_today = get_todays_sent_count(["BUYER_OUTREACH"])
     remaining = max(0, BUYER_DAILY_LIMIT - sent_today)
