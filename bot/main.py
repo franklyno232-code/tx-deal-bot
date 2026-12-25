@@ -218,7 +218,8 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
             else:
                 log_activity("DEBUG_ERROR", "Alterlab HTTP Error", f"{al_res.status_code}: {al_res.text[:140]}")
         except Exception as e:
-            log_activity("DEBUG_ERROR", "Alterlab Exception", str(
+                except Exception as e:
+            log_activity("DEBUG_ERROR", "Alterlab Exception", str(e))
                 
     # 1B. Backup: Firecrawl v2 Structured JSON Extraction
     if FIRECRAWL_API_KEY:
