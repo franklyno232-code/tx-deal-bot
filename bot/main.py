@@ -1026,8 +1026,8 @@ def check_inbox_replies_and_advance():
                         f"Seller Agreed! Purchase PDF Sent to {sender_email}",
                         f"Property: {lead['address']} | Attached: {pdf_sent}"
                     )
-                else:
-                                     supabase.table("leads").update({"status": "Negotiating"}).eq("id", lead["id"]).execute()
+                                else:
+                    supabase.table("leads").update({"status": "Negotiating"}).eq("id", lead["id"]).execute()
                     log_activity(
                         "SELLER_REPLIED",
                         f"New Reply from Owner {sender_email} ({lead['address']})",
