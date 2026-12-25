@@ -1027,7 +1027,7 @@ def check_inbox_replies_and_advance():
                         f"Property: {lead['address']} | Attached: {pdf_sent}"
                     )
                 else:
-                    supabase.table("leads").update({"status": "Negotiating"}).eq("id", lead["id"]).execute()
+                                     supabase.table("leads").update({"status": "Negotiating"}).eq("id", lead["id"]).execute()
                     log_activity(
                         "SELLER_REPLIED",
                         f"New Reply from Owner {sender_email} ({lead['address']})",
@@ -1056,7 +1056,7 @@ def check_inbox_replies_and_advance():
                         f"Buyer Claimed Deal! Assignment PDF Sent to {sender_email}",
                         f"Property: {deal['address']}"
                     )
-                              else:
+                else:
                     log_activity("BUYER_REPLIED", f"Reply from Buyer {sender_email}", f"Message: {body_text[:120]}...")
 
         mail.logout()
@@ -1065,7 +1065,6 @@ def check_inbox_replies_and_advance():
 
 
 def blast_under_contract_deals_to_buyers():
-  
     """Automatically emails up to 25 different matching cash buyers/day when a deal is marked 'Under Contract'."""
     sent_today = get_todays_sent_count(["BUYER_OUTREACH"])
     remaining = max(0, BUYER_DAILY_LIMIT - sent_today)
@@ -1118,10 +1117,6 @@ def blast_under_contract_deals_to_buyers():
         if sent_count > 0:
             supabase.table("leads").update({"status": "Pitched to Buyers"}).eq("id", deal["id"]).execute()
 
-        mail.logout()
-    except Exception as e:
-        print("IMAP reply check error:", e)
-
 
 if __name__ == "__main__":
     cleanup_stale_leads()
@@ -1133,8 +1128,6 @@ if __name__ == "__main__":
     send_follow_up_emails()
     check_inbox_replies_and_advance()
     blast_under_contract_deals_to_buyers()
-
-
 
 
     
