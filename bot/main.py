@@ -36,6 +36,17 @@ def log_activity(event_type: str, title: str, details: str = ""):
 GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
+# Pulled strictly from GitHub Actions Secrets
+RAPIDAPI_KEYS_LIST = [k.strip() for k in os.environ.get("RAPIDAPI_KEY", "").split(",") if k.strip()]
+ALTERLAB_API_KEY = os.environ.get("ALTERLAB_API_KEY", "").strip()
+BLITZ_API_KEY = os.environ.get("BLITZ_API_KEY", "").strip()
+CONTEXT_API_KEY = os.environ.get("CONTEXT_API_KEY", "").strip()
+FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "").strip()
+
+# Base64-decoded API URLs
+def dec(s: str) -> str:
+    return base64.b64decode(s).decode("utf-8")
+
 RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
 FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92Mi9zY3JhcGU=")
 ALTERLAB_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuYWx0ZXJsYWIuaW8vdjEvc2NyYXBl")
