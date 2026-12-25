@@ -218,8 +218,8 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
             else:
                 log_activity("DEBUG_ERROR", "Alterlab HTTP Error", f"{al_res.status_code}: {al_res.text[:140]}")
         except Exception as e:
-            log_activity("DEBUG_ERROR", "Alterlab Exception", str(e))
-
+            log_activity("DEBUG_ERROR", "Alterlab Exception", str(
+                
     # 1B. Backup: Firecrawl v2 Structured JSON Extraction
     if FIRECRAWL_API_KEY:
         try:
@@ -261,7 +261,7 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
             )
             if fc_res.status_code == 200:
                 payload = fc_res.json().get("data", {})
-                                extracted = payload.get("json", {}).get("listings", [])
+                extracted = payload.get("json", {}).get("listings", [])
                 for item in extracted[:6]:
                     street_raw = str(item.get("street") or "").strip()
                     if len(street_raw) >= 5:
