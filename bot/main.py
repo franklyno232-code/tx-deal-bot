@@ -996,7 +996,7 @@ def check_inbox_replies_and_advance():
             mail.logout()
             return
 
-        positive_words = ["yes", "interested", "agree", "accept", "contract", "deal", "okay", "sure", "send it", "let's do it", "send"]
+            positive_words = ["yes", "interested", "agree", "accept", "contract", "deal", "okay", "sure", "send it", "let's do it", "send"]
 
         for num in messages[0].split()[-30:]:
             _, msg_data = mail.fetch(num, "(RFC822)")
@@ -1011,7 +1011,7 @@ def check_inbox_replies_and_advance():
                 for part in msg.walk():
                     if part.get_content_type() == "text/plain":
                         body_text += part.get_payload(decode=True).decode(errors="ignore")
-                        else:
+            else:
                 body_text = msg.get_payload(decode=True).decode(errors="ignore")
             reply_lower = body_text.lower()
 
