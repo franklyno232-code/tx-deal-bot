@@ -26,183 +26,201 @@ GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
 import xml.etree.ElementTree as ET
-RAPIDAPI_KEY = os.environ.get("RAPIDAPI_KEY", "").strip()
+# Pulled strictly from GitHub Actions Secrets
+RAPIDAPI_KEYS_LIST = [k.strip() for k in os.environ.get("RAPIDAPI_KEY", "").split(",") if k.strip()]
+ALTERLAB_API_KEY = os.environ.get("ALTERLAB_API_KEY", "").strip()
+BLITZ_API_KEY = os.environ.get("BLITZ_API_KEY", "").strip()
+CONTEXT_API_KEY = os.environ.get("CONTEXT_API_KEY", "").strip()
 FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "").strip()
-DECODO_PROXY_URL = os.environ.get("DECODO_PROXY_URL", "").strip()
 
-BUYER_LEGAL_NAME = "Somtoochukwu Alexander Okeke"
-SENDER_SHORT_NAME = "Alex"
-DAILY_EMAIL_LIMIT = 25
-
-def dec(b64_str):
-    return base64.b64decode(b64_str).decode("utf-8")
-
-ARCGIS_BASE = dec("aHR0cHM6Ly9zZXJ2ZXIuYXJjZ2lzb25saW5lLmNvbS9BcmNHSVMvcmVzdC9zZXJ2aWNlcy9Xb3JsZF9JbWFnZXJ5L01hcFNlcnZlci9leHBvcnQ=")
-NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
-SMTP_HOST = dec("c210cC5nbWFpbC5jb20=")
-IMAP_HOST = dec("aW1hcC5nbWFpbC5jb20=")
-
-# Base64-decoded API hosts & URLs so links never get altered
+# Base64-decoded API URLs
 RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
 FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92Mi9zY3JhcGU=")
-DECODO_SCRAPE_URL = dec("aHR0cHM6Ly9zY3JhcGVyLWFwaS5kZWNvZG8uY29tL3YyL3NjcmFwZQ==")
+ALTERLAB_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuYWx0ZXJsYWIuaW8vdjEvc2NyYXBl")
+BLITZ_ENRICH_URL = dec("aHR0cHM6Ly9hcGkuYmxpdHotYXBpLmFpL3YxL3BlcnNvbi9lbnJpY2g=")
+CONTEXT_SEARCH_URL = dec("aHR0cHM6Ly9hcGkuY29udGV4dC5kZXYvdjEvc2VhcmNo")
 ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
-RSS_NS = dec("aHR0cDovL3B1cmwub3JnL3Jzcy8xLjAv")
 
-BROWSER_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-}
-
-def ask_gemini(prompt):
-    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash"]
-    for attempt in range(3):
-        for model_name in models_to_try:
-            try:
-                res = client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                    config={"response_mime_type": "application/json"}
-                )
-                return json.loads(res.text)
-            except Exception as e:
-                print(f"Model {model_name} busy (attempt {attempt+1}): {e}")
-                time.sleep(3)
-    raise RuntimeError("All Gemini models temporarily busy.")
-
-def log_activity(event_type, title, details=""):
-    try:
-        supabase.table("activity_logs").insert({
-            "event_type": event_type,
-            "title": title,
-            "details": details
-        }).execute()
-    except Exception as e:
-        print("Log error:", e)
-
-def extract_valid_emails(text):
-    if not text:
-        return []
-    raw_emails = re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
-    blocked_domains = [
-        "craigslist.org", "example.com", "test.com", "sentry.io", "domain.com",
-        "w3.org", "purl.org", "bing.com", "microsoft.com", "zillow.com",
-        "realtor.com", "redfin.com", "har.com", "kw.com", "remax.com", "c21.com",
-        "exp.com", "coldwellbanker.com", "noreply", "support@", "info@texas.gov",
-        "duckduckgo.com", "privacy@", "rapidapi.com", "firecrawl.dev"
-    ]
-    if GMAIL_USER:
-        blocked_domains.append(GMAIL_USER.lower())
-    valid = []
-    for email_addr in raw_emails:
-        clean = email_addr.strip().lower()
-        if not any(bad in clean for bad in blocked_domains) and clean not in valid:
-            valid.append(clean)
-    return valid
-
-def _clean_owner_name(raw_name: str) -> str:
-    clean = re.sub(r"[^a-zA-Z0-9\s&]", " ", raw_name or "").strip()
-    clean = re.sub(r"\s+", " ", clean)
-    return clean.title() if clean else "Property Owner"
-
-
-def _fetch_rapidapi_person_email(person_id: str) -> str:
-    """Step 2B: Uses the Person ID / Link from PeopleDetails to pull the homeowner's direct email."""
-    global _logged_step2_debug
-    if not person_id or not RAPIDAPI_KEY:
+def _lookup_via_blitz(full_name: str, street: str, city_state: str) -> str:
+    """Step 2 Backup #1: Blitz-api.ai contact enrichment."""
+    if not BLITZ_API_KEY:
         return ""
-    headers = {
-        "x-rapidapi-key": RAPIDAPI_KEY,
-        "x-rapidapi-host": RAPIDAPI_HOST,
-    }
-    clean_id = person_id.rstrip("/").split("/")[-1] if "http" in person_id else person_id
+    try:
+        res = requests.post(
+            BLITZ_ENRICH_URL,
+            headers={
+                "Authorization": f"Bearer {BLITZ_API_KEY}",
+                "x-api-key": BLITZ_API_KEY,
+                "Content-Type": "application/json",
+            },
+            json={
+                "name": full_name,
+                "address": f"{street}, {city_state}",
+                "location": city_state,
+            },
+            timeout=25,
+        )
+        if res.status_code in (200, 201):
+            emails = extract_valid_emails(json.dumps(res.json()))
+            if emails:
+                return emails[0]
+        else:
+            log_activity("DEBUG_ERROR", "Blitz API HTTP Error", f"{res.status_code}: {res.text[:140]}")
+    except Exception as e:
+        print("Blitz API error:", e)
+    return ""
 
-    for endpoint in ("/person_details_by_ID", "/personDetailsByID"):
-        for param_key in ("peo_id", "id", "person_id", "link"):
-            try:
-                val = person_id if param_key == "link" else clean_id
-                url = f"https://{RAPIDAPI_HOST}{endpoint}"
-                res = requests.get(url, headers=headers, params={param_key: val}, timeout=15)
-                if not _logged_step2_debug:
-                    log_activity("DEBUG_INFO", f"Step 2B ({endpoint}?{param_key})", f"HTTP {res.status_code}: {res.text[:160]}")
-                if res.status_code != 200:
-                    continue
-                data = res.json()
-                emails = extract_valid_emails(json.dumps(data))
-                if emails:
-                    return emails[0]
-            except Exception as e:
-                print(f"RapidAPI {endpoint} error ({clean_id}):", e)
+def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
+    """Step 2 Backup #2: Context.dev contact/web lookup."""
+    if not CONTEXT_API_KEY:
+        return ""
+    try:
+        res = requests.post(
+            CONTEXT_SEARCH_URL,
+            headers={
+                "Authorization": f"Bearer {CONTEXT_API_KEY}",
+                "x-api-key": CONTEXT_API_KEY,
+                "Content-Type": "application/json",
+            },
+            json={
+                "query": f"{full_name} {street} {city_state} email".strip(),
+                "limit": 5,
+            },
+            timeout=25,
+        )
+        if res.status_code in (200, 201):
+            emails = extract_valid_emails(json.dumps(res.json()))
+            if emails:
+                return emails[0]
+        else:
+            log_activity("DEBUG_ERROR", "Context.dev HTTP Error", f"{res.status_code}: {res.text[:140]}")
+    except Exception as e:
+        print("Context.dev error:", e)
     return ""
 
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
-    global _logged_step2_debug
+    """
+    Step 2 Multi-Site Stack:
+    1. RapidAPI (/search/byaddress -> /person_details_by_ID) across all keys in RAPIDAPI_KEYS_LIST.
+    2. Blitz-api.ai enrichment backup.
+    3. Context.dev lookup backup.
+    """
     formatted_name = _clean_owner_name(owner_name)
-    if not address or not RAPIDAPI_KEY:
+    if not address:
         return "", formatted_name
 
-    # Strip city/zip and Apt/Unit/# suffixes so RapidAPI matches the main street address
     clean_street = re.split(r"[,#]|\b(?:apt|unit|ste|suite|lot)\b", address, flags=re.IGNORECASE)[0].strip()
     citystatezip = city if "TX" in city.upper() else f"{city}, TX"
 
-    try:
-        url = f"https://{RAPIDAPI_HOST}/search/byaddress"
-        headers = {
-            "x-rapidapi-key": RAPIDAPI_KEY,
-            "x-rapidapi-host": RAPIDAPI_HOST,
-        }
-        params = {
-            "street": clean_street,
-            "citystatezip": citystatezip.strip(),
-        }
-        res = requests.get(url, headers=headers, params=params, timeout=15)
-        if res.status_code == 200:
-            data = res.json()
-            people = data.get("PeopleDetails") or []
-            if not people and isinstance(data.get("Records"), list):
-                people = data.get("Records")
+    # 1. Primary: RapidAPI Key Pool
+    for idx, api_key in enumerate(list(RAPIDAPI_KEYS_LIST)):
+        try:
+            url = f"https://{RAPIDAPI_HOST}/search/byaddress"
+            headers = {
+                "x-rapidapi-key": api_key,
+                "x-rapidapi-host": RAPIDAPI_HOST,
+            }
+            params = {
+                "street": clean_street,
+                "citystatezip": citystatezip.strip(),
+            }
+            res = requests.get(url, headers=headers, params=params, timeout=15)
+            if res.status_code == 429:
+                log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Quota Hit (429)", "Trying next backup API...")
+                continue
+            if res.status_code == 200:
+                data = res.json()
+                people = data.get("PeopleDetails") or []
+                if not people and isinstance(data.get("Records"), list):
+                    people = data.get("Records")
 
-            if people and isinstance(people, list):
-                top_match = people[0]
-                if not _logged_step2_debug:
-                    _logged_step2_debug = True
-                    log_activity("DEBUG_INFO", f"PeopleDetails Match ({clean_street})", json.dumps(top_match)[:230])
+                if people and isinstance(people, list):
+                    top_match = people[0]
+                    api_name = top_match.get("Name") or top_match.get("name") or formatted_name
+                    formatted_name = _clean_owner_name(api_name)
 
-                api_name = top_match.get("Name") or top_match.get("name") or formatted_name
+                    direct_emails = extract_valid_emails(json.dumps(top_match))
+                    if direct_emails:
+                        return direct_emails[0], formatted_name
 
-                direct_emails = extract_valid_emails(json.dumps(top_match))
-                if direct_emails:
-                    return direct_emails[0], _clean_owner_name(api_name)
+                    person_id = (
+                        top_match.get("Person ID")
+                        or top_match.get("ID")
+                        or top_match.get("peo_id")
+                        or top_match.get("id")
+                        or top_match.get("Link")
+                    )
+                    if person_id:
+                        detail_email = _fetch_rapidapi_person_email(str(person_id), api_key)
+                        if detail_email:
+                            return detail_email, formatted_name
+                break
+        except Exception as e:
+            print(f"RapidAPI key #{idx+1} error:", e)
 
-                person_id = (
-                    top_match.get("Person ID")
-                    or top_match.get("ID")
-                    or top_match.get("peo_id")
-                    or top_match.get("id")
-                    or top_match.get("Link")
-                )
-                if person_id:
-                    detail_email = _fetch_rapidapi_person_email(str(person_id))
-                    if detail_email:
-                        return detail_email, _clean_owner_name(api_name)
-        else:
-            log_activity("DEBUG_ERROR", "RapidAPI HTTP Error", f"{res.status_code}: {res.text[:140]}")
-    except Exception as e:
-        print("RapidAPI address lookup error:", e)
+    # 2. Backup #1: Blitz-api.ai
+    blitz_email = _lookup_via_blitz(formatted_name, clean_street, citystatezip.strip())
+    if blitz_email:
+        return blitz_email, formatted_name
+
+    # 3. Backup #2: Context.dev
+    context_email = _lookup_via_context(formatted_name, clean_street, citystatezip.strip())
+    if context_email:
+        return context_email, formatted_name
 
     return "", formatted_name
- 
+
 def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     """
     Step 1 House Discovery:
-    Uses Firecrawl v2 Structured JSON Extraction to pull active TX FSBO addresses & prices directly.
+    1. Alterlab.io (5,000-credit scraping API) pulls active TX FSBO listings.
+    2. Firecrawl v2 Structured JSON Extraction runs as backup.
     """
     city_only = city_state.split(",")[0].strip()
     city_slug = city_only.lower().replace(" ", "-")
     target_url = f"{ZILLOW_BASE}/{city_slug}-tx/fsbo/"
     listings = []
 
+    # 1A. Primary: Alterlab.io (5,000 searches tier)
+    if ALTERLAB_API_KEY:
+        try:
+            al_res = requests.post(
+                ALTERLAB_SCRAPE_URL,
+                headers={
+                    "Authorization": f"Bearer {ALTERLAB_API_KEY}",
+                    "x-api-key": ALTERLAB_API_KEY,
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "url": target_url,
+                    "render_js": True,
+                    "format": "markdown",
+                },
+                timeout=60,
+            )
+            if al_res.status_code in (200, 201):
+                raw_body = al_res.text
+                matches = re.findall(
+                    r"(\d{2,6}\s+[A-Za-z0-9\s]{3,35}\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Cir|Pkwy|Trl))\b",
+                    raw_body,
+                    re.IGNORECASE,
+                )
+                for street_raw in list(dict.fromkeys(matches))[:6]:
+                    listings.append({
+                        "addressStreet": street_raw.strip(),
+                        "addressCity": city_only,
+                        "addressZipcode": "",
+                        "price": 0,
+                        "statusText": "Zillow FSBO (Alterlab)",
+                    })
+                if listings:
+                    return listings, "Alterlab FSBO"
+            else:
+                log_activity("DEBUG_ERROR", "Alterlab HTTP Error", f"{al_res.status_code}: {al_res.text[:140]}")
+        except Exception as e:
+            log_activity("DEBUG_ERROR", "Alterlab Exception", str(e))
+
+    # 1B. Backup: Firecrawl v2 Structured JSON Extraction
     if FIRECRAWL_API_KEY:
         try:
             fc_res = requests.post(
@@ -243,8 +261,8 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
             )
             if fc_res.status_code == 200:
                 payload = fc_res.json().get("data", {})
-                extracted = payload.get("json", {}).get("listings", [])
-                for item in extracted[:12]:
+                                extracted = payload.get("json", {}).get("listings", [])
+                for item in extracted[:6]:
                     street_raw = str(item.get("street") or "").strip()
                     if len(street_raw) >= 5:
                         listings.append({
@@ -256,8 +274,6 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
                         })
                 if listings:
                     return listings, "Firecrawl FSBO"
-                else:
-                    log_activity("DEBUG_INFO", f"Firecrawl 200 OK ({city_state})", f"Raw keys: {list(payload.keys())}")
             else:
                 log_activity("DEBUG_ERROR", "Firecrawl HTTP Error", f"{fc_res.status_code}: {fc_res.text[:140]}")
         except Exception as e:
