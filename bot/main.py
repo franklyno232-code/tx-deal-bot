@@ -36,7 +36,6 @@ def log_activity(event_type: str, title: str, details: str = ""):
 GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
-# Pulled strictly from GitHub Actions Secrets
 RAPIDAPI_KEYS_LIST = [k.strip() for k in os.environ.get("RAPIDAPI_KEY", "").split(",") if k.strip()]
 ALTERLAB_API_KEY = os.environ.get("ALTERLAB_API_KEY", "").strip()
 BLITZ_API_KEY = os.environ.get("BLITZ_API_KEY", "").strip()
@@ -50,10 +49,12 @@ def dec(s: str) -> str:
 RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
 FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92Mi9zY3JhcGU=")
 ALTERLAB_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuYWx0ZXJsYWIuaW8vdjEvc2NyYXBl")
-BLITZ_ENRICH_URL = dec("aHR0cHM6Ly9hcGkuYmxpdHotYXBpLmFpL3YxL3BlcnNvbi9lbnJpY2g=")
+BLITZ_ENRICH_URL = dec("aHR0cHM6Ly9hcGkuYmxpdHotYXBpLmFpL3YyL2VucmljaG1lbnQvcGVyc29u")
 CONTEXT_SEARCH_URL = dec("aHR0cHM6Ly9hcGkuY29udGV4dC5kZXYvdjEvc2VhcmNo")
 ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
-DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "40"))
+ARCGIS_BASE = "https://arcgisonline.com"
+NOMINATIM_BASE = "https://openstreetmap.org"
+DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "25"))
 
 BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -68,8 +69,36 @@ def _clean_owner_name(raw_name: str) -> str:
     cleaned = re.sub(r"[^A-Za-z\s\-]", " ", cleaned)
     return " ".join(cleaned.split()).strip().title()
 
+def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
+    """Step 2 Backup #1: Context.dev contact/web lookup."""
+    if not CONTEXT_API_KEY:
+        return ""
+    try:
+        res = requests.post(
+            CONTEXT_SEARCH_URL,
+            headers={
+                "Authorization": f"Bearer {CONTEXT_API_KEY}",
+                "x-api-key": CONTEXT_API_KEY,
+                "Content-Type": "application/json",
+            },
+            json={
+                "query": f"{full_name} {street} {city_state} email".strip(),
+                "limit": 5,
+            },
+            timeout=25,
+        )
+        if res.status_code in (200, 201):
+            emails = extract_valid_emails(json.dumps(res.json()))
+            if emails:
+                return emails[0]
+        else:
+            log_activity("DEBUG_ERROR", "Context.dev HTTP Error", f"{res.status_code}: {res.text[:140]}")
+    except Exception as e:
+        print("Context.dev error:", e)
+    return ""
+
 def _lookup_via_blitz(full_name: str, street: str, city_state: str) -> str:
-    """Step 2 Backup #1: Blitz-api.ai contact enrichment."""
+    """Step 2 Backup #2 (Last): Blitz-api.ai contact enrichment."""
     if not BLITZ_API_KEY:
         return ""
     try:
@@ -97,40 +126,12 @@ def _lookup_via_blitz(full_name: str, street: str, city_state: str) -> str:
         print("Blitz API error:", e)
     return ""
 
-def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
-    """Step 2 Backup #2: Context.dev contact/web lookup."""
-    if not CONTEXT_API_KEY:
-        return ""
-    try:
-        res = requests.post(
-            CONTEXT_SEARCH_URL,
-            headers={
-                "Authorization": f"Bearer {CONTEXT_API_KEY}",
-                "x-api-key": CONTEXT_API_KEY,
-                "Content-Type": "application/json",
-            },
-            json={
-                "query": f"{full_name} {street} {city_state} email".strip(),
-                "limit": 5,
-            },
-            timeout=25,
-        )
-        if res.status_code in (200, 201):
-            emails = extract_valid_emails(json.dumps(res.json()))
-            if emails:
-                return emails[0]
-        else:
-            log_activity("DEBUG_ERROR", "Context.dev HTTP Error", f"{res.status_code}: {res.text[:140]}")
-    except Exception as e:
-        print("Context.dev error:", e)
-    return ""
-
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
     """
-    Step 2 Multi-Site Stack:
+    Step 2 Multi-Site Stack (Emails Only):
     1. RapidAPI (/search/byaddress -> /person_details_by_ID) across all keys in RAPIDAPI_KEYS_LIST.
-    2. Blitz-api.ai enrichment backup.
-    3. Context.dev lookup backup.
+    2. Context.dev lookup backup.
+    3. Blitz-api.ai enrichment backup (Last).
     """
     formatted_name = _clean_owner_name(owner_name)
     if not address:
@@ -153,7 +154,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
             }
             res = requests.get(url, headers=headers, params=params, timeout=15)
             if res.status_code == 429:
-                log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Quota Hit (429)", "Trying next backup API...")
+                log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Quota Hit (429)", "Trying next RapidAPI key...")
                 continue
             if res.status_code == 200:
                 data = res.json()
@@ -185,15 +186,15 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         except Exception as e:
             print(f"RapidAPI key #{idx+1} error:", e)
 
-    # 2. Backup #1: Blitz-api.ai
-    blitz_email = _lookup_via_blitz(formatted_name, clean_street, citystatezip.strip())
-    if blitz_email:
-        return blitz_email, formatted_name
-
-    # 3. Backup #2: Context.dev
+    # 2. Backup #1: Context.dev
     context_email = _lookup_via_context(formatted_name, clean_street, citystatezip.strip())
     if context_email:
         return context_email, formatted_name
+
+    # 3. Backup #2 (Last): Blitz-api.ai
+    blitz_email = _lookup_via_blitz(formatted_name, clean_street, citystatezip.strip())
+    if blitz_email:
+        return blitz_email, formatted_name
 
     return "", formatted_name
 
