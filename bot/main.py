@@ -1011,7 +1011,7 @@ def check_inbox_replies_and_advance():
                 for part in msg.walk():
                     if part.get_content_type() == "text/plain":
                         body_text += part.get_payload(decode=True).decode(errors="ignore")
-            else:
+                        else:
                 body_text = msg.get_payload(decode=True).decode(errors="ignore")
             reply_lower = body_text.lower()
 
@@ -1026,7 +1026,7 @@ def check_inbox_replies_and_advance():
                         f"Seller Agreed! Purchase PDF Sent to {sender_email}",
                         f"Property: {lead['address']} | Attached: {pdf_sent}"
                     )
-                                else:
+                else:
                     supabase.table("leads").update({"status": "Negotiating"}).eq("id", lead["id"]).execute()
                     log_activity(
                         "SELLER_REPLIED",
