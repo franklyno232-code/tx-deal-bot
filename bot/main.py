@@ -53,6 +53,20 @@ ALTERLAB_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuYWx0ZXJsYWIuaW8vdjEvc2NyYXBl")
 BLITZ_ENRICH_URL = dec("aHR0cHM6Ly9hcGkuYmxpdHotYXBpLmFpL3YxL3BlcnNvbi9lbnJpY2g=")
 CONTEXT_SEARCH_URL = dec("aHR0cHM6Ly9hcGkuY29udGV4dC5kZXYvdjEvc2VhcmNo")
 ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
+DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "40"))
+
+BROWSER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.5",
+}
+
+def _clean_owner_name(raw_name: str) -> str:
+    if not raw_name:
+        return ""
+    cleaned = re.sub(r"\b(LLC|INC|CORP|TRUST|ESTATE|LP|LLP|LTD|ET AL|REVOCABLE|LIVING)\b\.?", "", str(raw_name), flags=re.IGNORECASE)
+    cleaned = re.sub(r"[^A-Za-z\s\-]", " ", cleaned)
+    return " ".join(cleaned.split()).strip().title()
 
 def _lookup_via_blitz(full_name: str, street: str, city_state: str) -> str:
     """Step 2 Backup #1: Blitz-api.ai contact enrichment."""
