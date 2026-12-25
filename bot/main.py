@@ -36,16 +36,6 @@ def log_activity(event_type: str, title: str, details: str = ""):
 GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
-RAPIDAPI_KEYS_LIST = [k.strip() for k in os.environ.get("RAPIDAPI_KEY", "").split(",") if k.strip()]
-ALTERLAB_API_KEY = os.environ.get("ALTERLAB_API_KEY", "").strip()
-BLITZ_API_KEY = os.environ.get("BLITZ_API_KEY", "").strip()
-CONTEXT_API_KEY = os.environ.get("CONTEXT_API_KEY", "").strip()
-FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "").strip()
-
-# Base64-decoded API URLs
-def dec(s: str) -> str:
-    return base64.b64decode(s).decode("utf-8")
-
 RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
 FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92Mi9zY3JhcGU=")
 ALTERLAB_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuYWx0ZXJsYWIuaW8vdjEvc2NyYXBl")
@@ -55,6 +45,8 @@ ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
 ARCGIS_BASE = "https://arcgisonline.com"
 NOMINATIM_BASE = "https://openstreetmap.org"
 DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "25"))
+OWNER_DAILY_LIMIT = int(os.environ.get("OWNER_DAILY_LIMIT", "25"))
+BUYER_DAILY_LIMIT = int(os.environ.get("BUYER_DAILY_LIMIT", "25"))
 
 BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -845,17 +837,19 @@ def send_cold_email(to_email, subject, body, pdf_path=None, pdf_name=None):
         return False
 
 
-def get_todays_sent_count():
-    """Counts how many outbound emails were sent in the last 24 hours to enforce the 25/day safety cap."""
+
+def get_todays_sent_count(event_types=None):
+    """Counts outbound emails sent in the last 24 hours for the given event types."""
+    if event_types is None:
+        event_types = ["OUTBOUND_EMAIL", "FOLLOWUP_EMAIL"]
     try:
         since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
         logs = supabase.table("activity_logs").select("id").in_(
-            "event_type", ["OUTBOUND_EMAIL", "FOLLOWUP_EMAIL", "BUYER_OUTREACH"]
+            "event_type", event_types
         ).gte("created_at", since).execute().data
         return len(logs)
     except Exception:
         return 0
-
 
 def process_outbound_queue():
     """Sends initial cash offer emails to verified property owners up to the 25/day limit."""
@@ -1064,14 +1058,10 @@ def check_inbox_replies_and_advance():
                     )
                 else:
                     log_activity("BUYER_REPLIED", f"Reply from Buyer {sender_email}", f"Message: {body_text[:120]}...")
-
-        mail.logout()
-    except Exception as e:
-        print("IMAP reply check error:", e)
 def blast_under_contract_deals_to_buyers():
-    """Automatically emails matching cash buyers (within daily cap) when a deal is marked 'Under Contract'."""
-    sent_today = get_todays_sent_count()
-    remaining = max(0, DAILY_EMAIL_LIMIT - sent_today)
+    """Automatically emails up to 25 different matching cash buyers/day when a deal is marked 'Under Contract'."""
+    sent_today = get_todays_sent_count(["BUYER_OUTREACH"])
+    remaining = max(0, BUYER_DAILY_LIMIT - sent_today)
     if remaining == 0:
         return
 
@@ -1087,7 +1077,7 @@ def blast_under_contract_deals_to_buyers():
         sent_count = 0
 
         for b in buyers:
-            if sent_count >= min(5, remaining):
+            if sent_count >= min(25, remaining):
                 break
             b_email = (b.get("buyer_email") or "").strip()
             target_city = (b.get("target_city") or "").lower().split(",")[0]
@@ -1120,6 +1110,10 @@ def blast_under_contract_deals_to_buyers():
 
         if sent_count > 0:
             supabase.table("leads").update({"status": "Pitched to Buyers"}).eq("id", deal["id"]).execute()
+
+        mail.logout()
+    except Exception as e:
+        print("IMAP reply check error:", e)
 
 
 if __name__ == "__main__":
