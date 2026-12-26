@@ -146,6 +146,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
     # 1. Primary: RapidAPI Key Pool
     for idx, api_key in enumerate(list(RAPIDAPI_KEYS_LIST)):
         try:
+            time.sleep(1.5)
             url = f"https://{RAPIDAPI_HOST}/search/byaddress"
             headers = {
                 "x-rapidapi-key": api_key,
@@ -185,9 +186,14 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                         detail_email = _fetch_rapidapi_person_email(str(person_id), api_key)
                         if detail_email:
                             return detail_email, formatted_name
+                    log_activity("DEBUG_INFO", f"RapidAPI Matched {formatted_name} (No Email)", f"Keys: {list(top_match.keys())[:6]}")
+                else:
+                    log_activity("DEBUG_INFO", f"RapidAPI 200 Empty for {clean_street}", str(data)[:140])
                 break
+            else:
+                log_activity("DEBUG_ERROR", f"RapidAPI HTTP {res.status_code}", res.text[:140])
         except Exception as e:
-            print(f"RapidAPI key #{idx+1} error:", e)
+            log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Exception", str(e)[:140])
 
     # 2. Backup #1: Context.dev
     context_email = _lookup_via_context(formatted_name, clean_street, citystatezip.strip())
