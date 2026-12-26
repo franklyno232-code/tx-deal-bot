@@ -1,6 +1,6 @@
 name: Run Texas AI Deal Bot
 
- on:
+on:
   schedule:
     - cron: '15 */2 * * *'
   workflow_dispatch:
