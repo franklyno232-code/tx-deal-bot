@@ -97,7 +97,7 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
     if not CONTEXT_API_KEY:
         return ""
     try:
-       res = requests.post(
+        res = requests.post(
             CONTEXT_SEARCH_URL,
             headers={
                 "Authorization": f"Bearer {CONTEXT_API_KEY}",
@@ -119,6 +119,12 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
     except Exception as e:
         print("Context.dev error:", e)
     return ""
+
+
+def _lookup_via_blitz(full_name: str, street: str, city_state: str) -> str:
+    """Step 2 Backup #2 (Last): Blitz-api.ai only accepts person_linkedin_url, so skip address lookups."""
+    return ""
+
 
 def _lookup_via_blitz(full_name: str, street: str, city_state: str) -> str:
     """Step 2 Backup #2 (Last): Blitz-api.ai only accepts person_linkedin_url, so skip address lookups."""
