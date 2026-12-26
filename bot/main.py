@@ -72,12 +72,32 @@ def _clean_owner_name(raw_name: str) -> str:
     cleaned = re.sub(r"[^A-Za-z\s\-]", " ", cleaned)
     return " ".join(cleaned.split()).strip().title()
 
+def extract_valid_emails(text: str) -> list[str]:
+    if not text:
+        return []
+    raw_emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", str(text))
+    blocked_domains = (
+        "example.com", "test.com", "sentry.io", "wixpress.com",
+        "craigslist.org", "zillow.com", "rapidapi.com", "alterlab.io",
+        "firecrawl.dev", "supabase.co", "noreply", "no-reply", "domain.com"
+    )
+    valid = []
+    for email in raw_emails:
+        e_lower = email.lower().strip(".")
+        if any(bad in e_lower for bad in blocked_domains):
+            continue
+        if e_lower.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")):
+            continue
+        if e_lower not in valid:
+            valid.append(e_lower)
+    return valid
+
 def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
     """Step 2 Backup #1: Context.dev contact/web lookup."""
     if not CONTEXT_API_KEY:
         return ""
     try:
-        res = requests.post(
+       res = requests.post(
             CONTEXT_SEARCH_URL,
             headers={
                 "Authorization": f"Bearer {CONTEXT_API_KEY}",
@@ -101,10 +121,8 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
     return ""
 
 def _lookup_via_blitz(full_name: str, street: str, city_state: str) -> str:
-    """Step 2 Backup #2 (Last): Blitz-api.ai contact enrichment."""
-    if not BLITZ_API_KEY:
-        return ""
-    try:
+    """Step 2 Backup #2 (Last): Blitz-api.ai only accepts person_linkedin_url, so skip address lookups."""
+    return ""
         res = requests.post(
             BLITZ_ENRICH_URL,
             headers={
@@ -233,7 +251,7 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
                     "render_js": True,
                     "format": "markdown",
                 },
-                timeout=60,
+                timeout=120,
             )
             if al_res.status_code in (200, 201):
                 raw_body = al_res.text
