@@ -1,0 +1,12 @@
+<svg xmlns="http://w3.org" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="110" fill="#0f172a"/>
+  <rect x="326" y="122" width="34" height="70" fill="#059669"/>
+  <rect x="142" y="222" width="228" height="152" rx="12" fill="#f8fafc"/>
+  <polygon points="256,96 106,228 136,248 256,142 376,248 406,228" fill="#10b981"/>
+  <rect x="230" y="286" width="52" height="88" rx="8" fill="#0f172a"/>
+  <circle cx="270" cy="332" r="5" fill="#fbbf24"/>
+  <rect x="166" y="254" width="44" height="44" rx="6" fill="#fbbf24"/>
+  <rect x="302" y="254" width="44" height="44" rx="6" fill="#fbbf24"/>
+  <text x="256" y="438" font-family="Arial,sans-serif" font-size="38" font-weight="bold" fill="#34d399" text-anchor="middle">TX WHOLESALE</text>
+</svg>
+
