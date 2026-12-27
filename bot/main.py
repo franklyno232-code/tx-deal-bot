@@ -59,6 +59,62 @@ DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "25"))
 OWNER_DAILY_LIMIT = int(os.environ.get("OWNER_DAILY_LIMIT", "25"))
 BUYER_DAILY_LIMIT = int(os.environ.get("BUYER_DAILY_LIMIT", "25"))
 
+SENDER_SHORT_NAME = os.environ.get("SENDER_SHORT_NAME", "Alex")
+BUYER_LEGAL_NAME = os.environ.get("BUYER_LEGAL_NAME", "Lone Star Cash Acquisitions LLC")
+SMTP_HOST = os.environ.get("SMTP_HOST", "https://gmail.com")
+IMAP_HOST = os.environ.get("IMAP_HOST", "https://gmail.com")
+
+
+def ask_gemini(prompt: str):
+    """Calls Gemini and returns parsed JSON (dict or list)."""
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt,
+    )
+    raw_text = (response.text or "").strip()
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        return raw_text
+
+
+def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = "") -> str:
+    """Fetches detailed person record from RapidAPI (/person_details_by_ID, with /search/byname fallback)."""
+    headers = {
+        "x-rapidapi-key": api_key,
+        "x-rapidapi-host": RAPIDAPI_HOST,
+    }
+    try:
+        clean_id = person_id.strip("/").split("/")[-1]
+        if clean_id:
+            res = requests.get(
+                f"https://{RAPIDAPI_HOST}/person_details_by_ID",
+                headers=headers,
+                params={"peo_id": clean_id},
+                timeout=15,
+            )
+            if res.status_code == 200:
+                emails = extract_valid_emails(json.dumps(res.json()))
+                if emails:
+                    return emails[0]
+
+        if full_name:
+            res2 = requests.get(
+                f"https://{RAPIDAPI_HOST}/search/byname",
+                headers=headers,
+                params={"name": full_name, "page": "1"},
+                timeout=15,
+            )
+            if res2.status_code == 200:
+                emails = extract_valid_emails(json.dumps(res2.json()))
+                if emails:
+                    return emails[0]
+    except Exception as e:
+        log_activity("DEBUG_ERROR", "RapidAPI Person Detail Exception", str(e)[:140])
+    return ""
+
+
 BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -1006,11 +1062,11 @@ def check_inbox_replies_and_advance():
         mail.login(GMAIL_USER, GMAIL_PASS)
         mail.select("inbox")
         status, messages = mail.search(None, "UNSEEN")
-        if status != "OK" or not messages[0]:
+                if status != "OK" or not messages[0]:
             mail.logout()
             return
 
-            positive_words = ["yes", "interested", "agree", "accept", "contract", "deal", "okay", "sure", "send it", "let's do it", "send"]
+        positive_words = ["yes", "interested", "agree", "accept", "contract", "deal", "okay", "sure", "send it", "let's do it", "send"]
 
         for num in messages[0].split()[-30:]:
             _, msg_data = mail.fetch(num, "(RFC822)")
