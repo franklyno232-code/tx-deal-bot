@@ -73,7 +73,7 @@ IMAP_HOST = os.environ.get("IMAP_HOST", "https://gmail.com")
 def ask_gemini(prompt: str):
     """Calls Gemini and returns parsed JSON (dict or list)."""
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=prompt,
     )
     raw_text = (response.text or "").strip()
