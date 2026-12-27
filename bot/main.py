@@ -263,53 +263,69 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
 def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     """
     Step 1 House Discovery:
-    1. Alterlab.io (5,000-credit scraping API) pulls active TX FSBO listings.
-    2. Firecrawl v2 Structured JSON Extraction runs as backup.
+    1. Primary: HomeHarvest (free Realtor.com listings) prioritized by motivated-seller keywords.
+    2. Backup: Firecrawl v2 Structured JSON Extraction (if FIRECRAWL_API_KEY is set).
     """
     city_only = city_state.split(",")[0].strip()
     city_slug = city_only.lower().replace(" ", "-")
     target_url = f"{ZILLOW_BASE}/{city_slug}-tx/fsbo/"
     listings = []
 
-    # 1A. Primary: Alterlab.io (5,000 searches tier)
-    if ALTERLAB_API_KEY:
-        try:
-            al_res = requests.post(
-                ALTERLAB_SCRAPE_URL,
-                headers={
-                    "Authorization": f"Bearer {ALTERLAB_API_KEY}",
-                    "x-api-key": ALTERLAB_API_KEY,
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "url": target_url,
-                    "render_js": True,
-                    "format": "markdown",
-                },
-                timeout=120,
-            )
-            if al_res.status_code in (200, 201):
-                raw_body = al_res.text
-                matches = re.findall(
-                    r"(\d{2,6}\s+[A-Za-z0-9\s]{3,35}\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Cir|Pkwy|Trl))\b",
-                    raw_body,
-                    re.IGNORECASE,
+    motivated_keywords = [
+        "fsbo", "for sale by owner", "as-is", "as is", "investor",
+        "handyman", "tlc", "fixer", "motivated", "cash only",
+        "needs work", "estate", "probate", "vacant", "below market",
+        "price reduced", "must sell", "distressed"
+    ]
+
+    # 1A. Primary: HomeHarvest (Free + Motivated Seller Filter)
+    try:
+        df = scrape_property(
+            location=city_state,
+            listing_type="for_sale",
+            past_days=14,
+        )
+        if df is not None and not df.empty:
+            motivated_hits = []
+            regular_hits = []
+
+            for _, row in df.iterrows():
+                street_raw = str(row.get("street") or row.get("full_street_line") or "").strip()
+                if len(street_raw) < 5:
+                    continue
+
+                desc_text = str(row.get("text") or "").lower()
+                matched_kw = [kw for kw in motivated_keywords if kw in desc_text]
+
+                item = {
+                    "addressStreet": street_raw,
+                    "addressCity": str(row.get("city") or city_only).strip(),
+                    "addressZipcode": str(row.get("zip_code") or "").strip(),
+                    "price": row.get("list_price") or 0,
+                    "statusText": (
+                        f"Motivated ({', '.join(matched_kw[:3])}): {desc_text[:120]}"
+                        if matched_kw
+                        else f"Active TX For-Sale: {desc_text[:120]}"
+                    ),
+                }
+
+                if matched_kw:
+                    motivated_hits.append(item)
+                else:
+                    regular_hits.append(item)
+
+            # Put motivated/fixer properties first so RapidAPI credits go to top deals
+            listings = (motivated_hits + regular_hits)[:10]
+            if listings:
+                source_label = (
+                    f"HomeHarvest ({len(motivated_hits)} Motivated)"
+                    if motivated_hits
+                    else "HomeHarvest"
                 )
-                for street_raw in list(dict.fromkeys(matches))[:6]:
-                    listings.append({
-                        "addressStreet": street_raw.strip(),
-                        "addressCity": city_only,
-                        "addressZipcode": "",
-                        "price": 0,
-                        "statusText": "Zillow FSBO (Alterlab)",
-                    })
-                if listings:
-                    return listings, "Alterlab FSBO"
-            else:
-                log_activity("DEBUG_ERROR", "Alterlab HTTP Error", f"{al_res.status_code}: {al_res.text[:140]}")
-        except Exception as e:
-            log_activity("DEBUG_ERROR", "Alterlab Exception", str(e))
-                
+                return listings, source_label
+    except Exception as e:
+        log_activity("DEBUG_ERROR", "HomeHarvest Exception", str(e)[:140])
+
     # 1B. Backup: Firecrawl v2 Structured JSON Extraction
     if FIRECRAWL_API_KEY:
         try:
@@ -367,7 +383,7 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
             else:
                 log_activity("DEBUG_ERROR", "Firecrawl HTTP Error", f"{fc_res.status_code}: {fc_res.text[:140]}")
         except Exception as e:
-            log_activity("DEBUG_ERROR", "Firecrawl Exception", str(e))
+            log_activity("DEBUG_ERROR", "Firecrawl Exception", str(e)[:140])
 
     return [], "None"
 
