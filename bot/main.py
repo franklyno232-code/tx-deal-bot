@@ -120,32 +120,11 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
         print("Context.dev error:", e)
     return ""
 
+
 def _lookup_via_blitz(full_name: str, street: str, city_state: str) -> str:
     """Step 2 Backup #2 (Last): Blitz-api.ai only accepts person_linkedin_url, so skip address lookups."""
     return ""
-        res = requests.post(
-            BLITZ_ENRICH_URL,
-            headers={
-                "Authorization": f"Bearer {BLITZ_API_KEY}",
-                "x-api-key": BLITZ_API_KEY,
-                "Content-Type": "application/json",
-            },
-            json={
-                "name": full_name,
-                "address": f"{street}, {city_state}",
-                "location": city_state,
-            },
-            timeout=25,
-        )
-        if res.status_code in (200, 201):
-            emails = extract_valid_emails(json.dumps(res.json()))
-            if emails:
-                return emails[0]
-        else:
-            log_activity("DEBUG_ERROR", "Blitz API HTTP Error", f"{res.status_code}: {res.text[:140]}")
-    except Exception as e:
-        print("Blitz API error:", e)
-    return ""
+
 
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
     """
