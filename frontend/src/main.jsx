@@ -528,19 +528,18 @@ function App() {
               {loading ? '...' : 'Scan'}
             </button>
           </form>
-
           <div style={{ display: 'grid', gap: '16px' }}>
             {leads.map(lead => (
               <div key={lead.id} style={{ background: '#1e293b', borderRadius: '12px', overflow: 'hidden', borderLeft: '4px solid #10b981' }}>
                 {lead.image_url && (
-                  <div onClick={() => openGoogleMaps(lead)} style={{ position: 'relative', cursor: 'pointer' }}>
+                  <div onClick={() => openGoogleMaps(lead)} style={{ position: 'relative', cursor: 'pointer', background: '#0f172a', minHeight: '42px' }}>
                     <img
                       src={lead.image_url}
                       alt={lead.address}
                       onError={e => { e.target.style.display = 'none'; }}
                       style={{ width: '100%', height: '165px', objectFit: 'cover', display: 'block' }}
                     />
-                    <span style={{ position: 'absolute', bottom: '8px', right: '8px', background: 'rgba(15,23,42,0.85)', color: '#38bdf8', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}>
+                    <span style={{ position: 'absolute', bottom: '8px', right: '8px', background: 'rgba(15,23,42,0.9)', color: '#38bdf8', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', border: '1px solid #334155' }}>
                       📍 Tap for Exact Google Maps Pin
                     </span>
                   </div>
