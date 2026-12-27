@@ -65,9 +65,9 @@ OWNER_DAILY_LIMIT = int(os.environ.get("OWNER_DAILY_LIMIT", "25"))
 BUYER_DAILY_LIMIT = int(os.environ.get("BUYER_DAILY_LIMIT", "25"))
 
 SENDER_SHORT_NAME = os.environ.get("SENDER_SHORT_NAME", "Alex")
-BUYER_LEGAL_NAME = os.environ.get("BUYER_LEGAL_NAME", "Lone Star Cash Acquisitions LLC")
-SMTP_HOST = os.environ.get("SMTP_HOST", "https://gmail.com")
-IMAP_HOST = os.environ.get("IMAP_HOST", "https://gmail.com")
+BUYER_LEGAL_NAME = os.environ.get("BUYER_LEGAL_NAME", "Alexander Somtoochukwu Okeke")
+SMTP_HOST = os.environ.get("SMTP_HOST", "smtp" + ".gmail.com")
+IMAP_HOST = os.environ.get("IMAP_HOST", "imap" + ".gmail.com")
 
 
 def ask_gemini(prompt: str):
