@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.mime.application import MIMEApplication
+import pandas as pd
 import requests
 from fpdf import FPDF
 from supabase import create_client
@@ -21,6 +22,7 @@ from homeharvest import scrape_property
 
 supabase = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+
 
 def log_activity(event_type: str, title: str, details: str = ""):
     print(f"[{event_type}] {title}: {details}")
@@ -33,6 +35,7 @@ def log_activity(event_type: str, title: str, details: str = ""):
     except Exception:
         pass
 
+
 GMAIL_USER = os.environ.get("GMAIL_USER", "")
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
 
@@ -43,9 +46,11 @@ BLITZ_API_KEY = os.environ.get("BLITZ_API_KEY", "").strip()
 CONTEXT_API_KEY = os.environ.get("CONTEXT_API_KEY", "").strip()
 FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "").strip()
 
+
 # Base64-decoded API URLs
 def dec(s: str) -> str:
     return base64.b64decode(s).decode("utf-8")
+
 
 RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
 FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92Mi9zY3JhcGU=")
@@ -98,6 +103,9 @@ def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = 
                 emails = extract_valid_emails(json.dumps(res.json()))
                 if emails:
                     return emails[0]
+                log_activity("DEBUG_INFO", f"Person Detail 200 No Email ({clean_id})", str(res.json())[:140])
+            else:
+                log_activity("DEBUG_ERROR", f"Person Detail HTTP {res.status_code}", res.text[:140])
 
         if full_name:
             res2 = requests.get(
@@ -121,12 +129,14 @@ BROWSER_HEADERS = {
     "Accept-Language": "en-US,en;q=0.5",
 }
 
+
 def _clean_owner_name(raw_name: str) -> str:
     if not raw_name:
         return ""
     cleaned = re.sub(r"\b(LLC|INC|CORP|TRUST|ESTATE|LP|LLP|LTD|ET AL|REVOCABLE|LIVING)\b\.?", "", str(raw_name), flags=re.IGNORECASE)
     cleaned = re.sub(r"[^A-Za-z\s\-]", " ", cleaned)
     return " ".join(cleaned.split()).strip().title()
+
 
 def extract_valid_emails(text: str) -> list[str]:
     if not text:
@@ -147,6 +157,7 @@ def extract_valid_emails(text: str) -> list[str]:
         if e_lower not in valid:
             valid.append(e_lower)
     return valid
+
 
 def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
     """Step 2 Backup #1: Context.dev contact/web lookup."""
@@ -236,10 +247,11 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                         or top_match.get("Link")
                     )
                     if person_id:
-                        detail_email = _fetch_rapidapi_person_email(str(person_id), api_key)
+                        detail_email = _fetch_rapidapi_person_email(str(person_id), api_key, formatted_name)
                         if detail_email:
                             return detail_email, formatted_name
-                    log_activity("DEBUG_INFO", f"RapidAPI Matched {formatted_name} (No Email)", f"Keys: {list(top_match.keys())[:6]}")
+      
+                   log_activity("DEBUG_INFO", f"RapidAPI Matched {formatted_name} (No Email)", f"Keys: {list(top_match.keys())[:6]}")
                 else:
                     log_activity("DEBUG_INFO", f"RapidAPI 200 Empty for {clean_street}", str(data)[:140])
                 break
@@ -260,6 +272,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
 
     return "", formatted_name
 
+
 def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     """
     Step 1 House Discovery:
@@ -278,6 +291,11 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
         "price reduced", "must sell", "distressed"
     ]
 
+    def _safe_str(val) -> str:
+        if val is None or pd.isna(val):
+            return ""
+        return str(val).strip()
+
     # 1A. Primary: HomeHarvest (Free + Motivated Seller Filter)
     try:
         df = scrape_property(
@@ -290,18 +308,20 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
             regular_hits = []
 
             for _, row in df.iterrows():
-                street_raw = str(row.get("street") or row.get("full_street_line") or "").strip()
+                street_raw = _safe_str(row.get("street")) or _safe_str(row.get("full_street_line"))
                 if len(street_raw) < 5:
                     continue
 
-                desc_text = str(row.get("text") or "").lower()
+                desc_text = _safe_str(row.get("text")).lower()
                 matched_kw = [kw for kw in motivated_keywords if kw in desc_text]
+                raw_price = row.get("list_price")
+                clean_price = 0 if (raw_price is None or pd.isna(raw_price)) else raw_price
 
                 item = {
                     "addressStreet": street_raw,
-                    "addressCity": str(row.get("city") or city_only).strip(),
-                    "addressZipcode": str(row.get("zip_code") or "").strip(),
-                    "price": row.get("list_price") or 0,
+                    "addressCity": _safe_str(row.get("city")) or city_only,
+                    "addressZipcode": _safe_str(row.get("zip_code")),
+                    "price": clean_price,
                     "statusText": (
                         f"Motivated ({', '.join(matched_kw[:3])}): {desc_text[:120]}"
                         if matched_kw
@@ -314,7 +334,6 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
                 else:
                     regular_hits.append(item)
 
-            # Put motivated/fixer properties first so RapidAPI credits go to top deals
             listings = (motivated_hits + regular_hits)[:10]
             if listings:
                 source_label = (
@@ -387,9 +406,10 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
 
     return [], "None"
 
+
 def fetch_tx_for_sale_and_skip_trace(limit=10):
     """
-    Step 1: Firecrawl / Decodo finds TX FSBO street addresses + zip codes.
+    Step 1: HomeHarvest / Firecrawl finds TX FSBO or For-Sale addresses.
     Step 2: RapidAPI skip-traces each address for the homeowner's direct email.
     """
     enriched_leads = []
@@ -403,9 +423,17 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
         "Arlington, TX",
     ]
     random.shuffle(target_cities)
+
+    listings = []
+    source_name = "None"
     city_state = target_cities[0]
 
-    listings, source_name = _fetch_listings_step1(city_state)
+    for candidate_city in target_cities[:3]:
+        city_state = candidate_city
+        listings, source_name = _fetch_listings_step1(city_state)
+        if listings:
+            break
+
     log_activity("DEBUG_INFO", f"Step 1 ({source_name}): {len(listings)} properties in {city_state}", "Running RapidAPI skip-trace...")
 
     if not listings:
@@ -437,7 +465,7 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
         time.sleep(0.5)
 
     return enriched_leads
-                    
+
 def fetch_craigslist_fsbo():
     """
     Combines Free Craigslist TX FSBO + Apify Zillow/Realtor TX Listings + Skip-Tracing
