@@ -1125,6 +1125,14 @@ def check_inbox_replies_and_advance():
                         body_text += part.get_payload(decode=True).decode(errors="ignore")
             else:
                 body_text = msg.get_payload(decode=True).decode(errors="ignore")
+
+            if "mailer-daemon" in sender_email or "postmaster" in sender_email:
+                bounced = extract_valid_emails(body_text)
+                for b_addr in bounced:
+                    supabase.table("leads").update({"status": "Bounced / Invalid Email"}).eq("owner_email", b_addr).execute()
+                    log_activity("EMAIL_BOUNCED", f"Marked {b_addr} as Invalid", "Stopped future follow-ups.")
+                continue
+
             reply_lower = body_text.lower()
 
             matched_seller = supabase.table("leads").select("*").eq("owner_email", sender_email).execute().data
