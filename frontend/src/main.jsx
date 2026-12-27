@@ -5,58 +5,135 @@ import { createClient } from '@supabase/supabase-js';
 const SUPABASE_URL = atob('aHR0cHM6Ly91a3d3YnFtdG15ZnJzdHh2em5sby5zdXBhYmFzZS5jbw==');
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVrd3dicW10bXlmcnN0eHZ6bmxvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczOTU3NTUsImV4cCI6MjExMjk3MTc1NX0.9C96extpA59i5jXAql8vRcHTUHVU8u38N1VYhS7Bszw';
 const GMAPS_BASE = atob('aHR0cHM6Ly93d3cuZ29vZ2xlLmNvbS9tYXBzL3NlYXJjaC8/YXBpPTEmcXVlcnk9');
-const BUYER_LEGAL_NAME = 'Franklyn Kosisochukwu Okeke';
+const BUYER_LEGAL_NAME = 'Alexander Somtoochukwu Okeke';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
+function generateHousePngDataUrl(size = 512) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const s = size / 512;
+
+  const grad = ctx.createLinearGradient(0, 0, size, size);
+  grad.addColorStop(0, '#0f172a');
+  grad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const glow = ctx.createRadialGradient(256 * s, 230 * s, 20 * s, 256 * s, 230 * s, 190 * s);
+  glow.addColorStop(0, 'rgba(16, 185, 129, 0.28)');
+  glow.addColorStop(1, 'rgba(16, 185, 129, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = '#059669';
+  ctx.fillRect(326 * s, 122 * s, 34 * s, 70 * s);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.roundRect(142 * s, 222 * s, 228 * s, 152 * s, 12 * s);
+  ctx.fill();
+
+  ctx.fillStyle = '#10b981';
+  ctx.beginPath();
+  ctx.moveTo(256 * s, 96 * s);
+  ctx.lineTo(106 * s, 228 * s);
+  ctx.lineTo(136 * s, 248 * s);
+  ctx.lineTo(256 * s, 142 * s);
+  ctx.lineTo(376 * s, 248 * s);
+  ctx.lineTo(406 * s, 228 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.roundRect(230 * s, 286 * s, 52 * s, 88 * s, [10 * s, 10 * s, 0, 0]);
+  ctx.fill();
+
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.arc(270 * s, 332 * s, 4.5 * s, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.roundRect(166 * s, 254 * s, 44 * s, 44 * s, 6 * s);
+  ctx.roundRect(302 * s, 254 * s, 44 * s, 44 * s, 6 * s);
+  ctx.fill();
+
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 3 * s;
+  ctx.beginPath();
+  ctx.moveTo(188 * s, 254 * s);
+  ctx.lineTo(188 * s, 298 * s);
+  ctx.moveTo(166 * s, 276 * s);
+  ctx.lineTo(210 * s, 276 * s);
+  ctx.moveTo(324 * s, 254 * s);
+  ctx.lineTo(324 * s, 298 * s);
+  ctx.moveTo(302 * s, 276 * s);
+  ctx.lineTo(346 * s, 276 * s);
+  ctx.stroke();
+
+  ctx.fillStyle = '#34d399';
+  ctx.font = `bold ${Math.round(38 * s)}px system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('TX WHOLESALE', 256 * s, 436 * s);
+
+  return canvas.toDataURL('image/png');
+}
+
 function setupMobileAppPWA() {
   if (typeof document === 'undefined') return;
+
   const metaTags = [
     { name: 'apple-mobile-web-app-capable', content: 'yes' },
     { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
-    { name: 'apple-mobile-web-app-title', content: 'TX Wholesale OS' },
+    { name: 'apple-mobile-web-app-title', content: 'TX Wholesale' },
     { name: 'mobile-web-app-capable', content: 'yes' },
     { name: 'theme-color', content: '#0f172a' }
   ];
   metaTags.forEach(({ name, content }) => {
-    if (!document.querySelector(`meta[name="${name}"]`)) {
-      const m = document.createElement('meta');
+    let m = document.querySelector(`meta[name="${name}"]`);
+    if (!m) {
+      m = document.createElement('meta');
       m.name = name;
-      m.content = content;
       document.head.appendChild(m);
     }
+    m.content = content;
   });
 
-  const svgIcon = `<svg xmlns="http://w3.org" viewBox="0 0 512 512"><rect width="512" height="512" rx="110" fill="#0f172a"/><path d="M256 110L100 240h45v160h85V295h52v105h85V240h45L256 110z" fill="#10b981"/><text x="256" y="468" font-family="Arial,sans-serif" font-size="54" font-weight="bold" fill="#f8fafc" text-anchor="middle">TX AI</text></svg>`;
-  const iconUrl = 'data:image/svg+xml;base64,' + btoa(svgIcon);
+  const png180 = generateHousePngDataUrl(180);
+  const png512 = generateHousePngDataUrl(512);
 
-  if (!document.querySelector('link[rel="apple-touch-icon"]')) {
-    const appleIcon = document.createElement('link');
+  let appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
+  if (!appleIcon) {
+    appleIcon = document.createElement('link');
     appleIcon.rel = 'apple-touch-icon';
-    appleIcon.href = iconUrl;
+    appleIcon.sizes = '180x180';
     document.head.appendChild(appleIcon);
   }
+  appleIcon.href = png180;
+
+  let favicon = document.querySelector('link[rel="icon"]');
+  if (!favicon) {
+    favicon = document.createElement('link');
+    favicon.rel = 'icon';
+    favicon.type = 'image/png';
+    document.head.appendChild(favicon);
+  }
+  favicon.href = png512;
 
   if (!document.querySelector('link[rel="manifest"]')) {
-    const manifest = {
-      name: 'TX AI Wholesale OS',
-      short_name: 'TX Wholesale',
-      start_url: window.location.pathname || '/',
-      display: 'standalone',
-      background_color: '#0f172a',
-      theme_color: '#0f172a',
-      icons: [{ src: iconUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' }]
-    };
-    const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
     const link = document.createElement('link');
     link.rel = 'manifest';
-    link.href = URL.createObjectURL(blob);
+    link.href = '/manifest.json';
     document.head.appendChild(link);
   }
 
   if ('serviceWorker' in navigator) {
-    const swBlob = new Blob([`self.addEventListener('fetch', () => {});`], { type: 'application/javascript' });
-    navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
 }
 
