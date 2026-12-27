@@ -120,7 +120,6 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
         print("Context.dev error:", e)
     return ""
 
-
 def _lookup_via_blitz(full_name: str, street: str, city_state: str) -> str:
     """Step 2 Backup #2 (Last): Blitz-api.ai only accepts person_linkedin_url, so skip address lookups."""
     return ""
