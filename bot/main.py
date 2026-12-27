@@ -1078,7 +1078,7 @@ def check_inbox_replies_and_advance():
         mail.login(GMAIL_USER, GMAIL_PASS)
         mail.select("inbox")
         status, messages = mail.search(None, "UNSEEN")
-                if status != "OK" or not messages[0]:
+        if status != "OK" or not messages[0]:
             mail.logout()
             return
 
