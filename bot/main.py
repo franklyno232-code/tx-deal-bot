@@ -45,12 +45,15 @@ ALTERLAB_API_KEY = os.environ.get("ALTERLAB_API_KEY", "").strip()
 BLITZ_API_KEY = os.environ.get("BLITZ_API_KEY", "").strip()
 CONTEXT_API_KEY = os.environ.get("CONTEXT_API_KEY", "").strip()
 FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "").strip()
+APOLLO_API_KEY = os.environ.get("APOLLO_API_KEY", "").strip()
+PROSPEO_API_KEY = os.environ.get("PROSPEO_API_KEY", "").strip()
+LINKFINDER_API_KEY = os.environ.get("LINKFINDER_API_KEY", "").strip()
 
+EXHAUSTED_RAPIDAPI_KEYS = set()
 
 # Base64-decoded API URLs
 def dec(s: str) -> str:
     return base64.b64decode(s).decode("utf-8")
-
 
 RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
 FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92Mi9zY3JhcGU=")
@@ -60,6 +63,11 @@ CONTEXT_SEARCH_URL = dec("aHR0cHM6Ly9hcGkuY29udGV4dC5kZXYvdjEvc2VhcmNo")
 ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
 ARCGIS_BASE = dec("aHR0cHM6Ly9zZXJ2ZXIuYXJjZ2lzb25saW5lLmNvbS9BcmNHSVMvcmVzdC9zZXJ2aWNlcy9Xb3JsZF9JbWFnZXJ5L01hcFNlcnZlci9leHBvcnQ=")
 NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
+APOLLO_MATCH_URL = dec("aHR0cHM6Ly9hcGkuYXBvbGxvLmlvL2FwaS92MS9wZW9wbGUvbWF0Y2g=")
+LINKFINDER_API_URL = dec("aHR0cHM6Ly9hcGkubGlua2ZpbmRlcmFpLmNvbQ==")
+PROSPEO_LINKEDIN_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9saW5rZWRpbi1lbWFpbC1maW5kZXI=")
+PROSPEO_EMAIL_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9lbWFpbC1maW5kZXI=")
+
 DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "25"))
 OWNER_DAILY_LIMIT = int(os.environ.get("OWNER_DAILY_LIMIT", "25"))
 BUYER_DAILY_LIMIT = int(os.environ.get("BUYER_DAILY_LIMIT", "25"))
@@ -68,7 +76,6 @@ SENDER_SHORT_NAME = os.environ.get("SENDER_SHORT_NAME", "Alex")
 BUYER_LEGAL_NAME = os.environ.get("BUYER_LEGAL_NAME", "Alexander Somtoochukwu Okeke")
 SMTP_HOST = os.environ.get("SMTP_HOST", "smtp" + ".gmail.com")
 IMAP_HOST = os.environ.get("IMAP_HOST", "imap" + ".gmail.com")
-
 
 def ask_gemini(prompt: str):
     """Calls Gemini and returns parsed JSON (dict or list)."""
@@ -82,7 +89,6 @@ def ask_gemini(prompt: str):
         return json.loads(cleaned)
     except json.JSONDecodeError:
         return raw_text
-
 
 def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = "") -> str:
     """Fetches detailed person record from RapidAPI (/person_details_by_ID, with /search/byname fallback)."""
@@ -103,11 +109,10 @@ def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = 
                 emails = extract_valid_emails(json.dumps(res.json()))
                 if emails:
                     return emails[0]
-                log_activity("DEBUG_INFO", f"Person Detail 200 No Email ({clean_id})", str(res.json())[:140])
-            else:
-                log_activity("DEBUG_ERROR", f"Person Detail HTTP {res.status_code}", res.text[:140])
+            elif res.status_code == 429:
+                EXHAUSTED_RAPIDAPI_KEYS.add(api_key)
 
-        if full_name:
+        if full_name and api_key not in EXHAUSTED_RAPIDAPI_KEYS:
             res2 = requests.get(
                 f"https://{RAPIDAPI_HOST}/search/byname",
                 headers=headers,
@@ -122,13 +127,11 @@ def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = 
         log_activity("DEBUG_ERROR", "RapidAPI Person Detail Exception", str(e)[:140])
     return ""
 
-
 BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.5",
 }
-
 
 def _clean_owner_name(raw_name: str) -> str:
     if not raw_name:
@@ -136,7 +139,6 @@ def _clean_owner_name(raw_name: str) -> str:
     cleaned = re.sub(r"\b(LLC|INC|CORP|TRUST|ESTATE|LP|LLP|LTD|ET AL|REVOCABLE|LIVING)\b\.?", "", str(raw_name), flags=re.IGNORECASE)
     cleaned = re.sub(r"[^A-Za-z\s\-]", " ", cleaned)
     return " ".join(cleaned.split()).strip().title()
-
 
 def extract_valid_emails(text: str) -> list[str]:
     if not text:
@@ -158,9 +160,104 @@ def extract_valid_emails(text: str) -> list[str]:
             valid.append(e_lower)
     return valid
 
+def _lookup_via_apollo(full_name: str, city_state: str) -> str:
+    """Step 2 Backup #1: Apollo.io People Match by full name + Texas location."""
+    if not APOLLO_API_KEY or not full_name or full_name.lower() == "property owner":
+        return ""
+    parts = full_name.strip().split()
+    if len(parts) < 2:
+        return ""
+    first_name, last_name = parts[0], parts[-1]
+    try:
+        res = requests.post(
+            APOLLO_MATCH_URL,
+            headers={
+                "Content-Type": "application/json",
+                "Cache-Control": "no-cache",
+                "X-Api-Key": APOLLO_API_KEY,
+            },
+            json={
+                "first_name": first_name,
+                "last_name": last_name,
+                "state": "Texas",
+                "country": "United States",
+                "reveal_personal_emails": True,
+            },
+            timeout=20,
+        )
+        if res.status_code == 200:
+            person = res.json().get("person") or {}
+            email = (person.get("email") or "").strip().lower()
+            if "@" in email and "email_not_unlocked" not in email:
+                return email
+            personal = person.get("personal_emails") or []
+            if personal and "@" in str(personal[0]):
+                return str(personal[0]).strip().lower()
+        elif res.status_code == 429:
+            log_activity("DEBUG_ERROR", "Apollo Rate Limit (429)", "Skipping Apollo for now.")
+        else:
+            log_activity("DEBUG_ERROR", f"Apollo HTTP {res.status_code}", res.text[:140])
+    except Exception as e:
+        log_activity("DEBUG_ERROR", "Apollo Exception", str(e)[:140])
+    return ""
+
+def _lookup_via_linkfinder_and_prospeo(full_name: str, city_state: str) -> str:
+    """Step 2 Backup #2: LinkFinder finds LinkedIn URL -> Prospeo extracts verified email."""
+    if not full_name or full_name.lower() == "property owner":
+        return ""
+    linkedin_url = ""
+
+    if LINKFINDER_API_KEY:
+        try:
+            lf_res = requests.post(
+                LINKFINDER_API_URL,
+                headers={
+                    "Authorization": f"Bearer {LINKFINDER_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "type": "lead_full_name_to_linkedin_url",
+                    "input_data": f"{full_name} {city_state}".strip(),
+                },
+                timeout=20,
+            )
+            if lf_res.status_code == 200:
+                raw = json.dumps(lf_res.json())
+                li_match = re.search(r"https?://(?:www\.)?linkedin\.com/in/[A-Za-z0-9\-_%]+", raw)
+                if li_match:
+                    linkedin_url = li_match.group(0)
+        except Exception as e:
+            log_activity("DEBUG_ERROR", "LinkFinder Exception", str(e)[:140])
+
+    if PROSPEO_API_KEY:
+        try:
+            payload = {"linkedin_url": linkedin_url} if linkedin_url else {
+                "full_name": full_name,
+                "company": "Texas",
+            }
+            endpoint = PROSPEO_LINKEDIN_URL if linkedin_url else PROSPEO_EMAIL_URL
+            pr_res = requests.post(
+                endpoint,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-KEY": PROSPEO_API_KEY,
+                },
+                json=payload,
+                timeout=20,
+            )
+            if pr_res.status_code == 200:
+                emails = extract_valid_emails(json.dumps(pr_res.json()))
+                if emails:
+                    return emails[0]
+            else:
+                log_activity("DEBUG_ERROR", f"Prospeo HTTP {pr_res.status_code}", pr_res.text[:140])
+        except Exception as e:
+            log_activity("DEBUG_ERROR", "Prospeo Exception", str(e)[:140])
+
+    return ""
 
 def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
-    """Step 2 Backup #1: Context.dev contact/web lookup."""
+    """Step 2 Backup #3: Context.dev contact/web lookup."""
     if not CONTEXT_API_KEY:
         return ""
     try:
@@ -177,6 +274,8 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
             },
             timeout=25,
         )
+            timeout=25,
+        )
         if res.status_code in (200, 201):
             emails = extract_valid_emails(json.dumps(res.json()))
             if emails:
@@ -187,18 +286,13 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
         print("Context.dev error:", e)
     return ""
 
-
-def _lookup_via_blitz(full_name: str, street: str, city_state: str) -> str:
-    """Step 2 Backup #2 (Last): Blitz-api.ai only accepts person_linkedin_url, so skip address lookups."""
-    return ""
-
-
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
     """
     Step 2 Multi-Site Stack (Emails Only):
-    1. RapidAPI (/search/byaddress -> /person_details_by_ID) across all keys in RAPIDAPI_KEYS_LIST.
-    2. Context.dev lookup backup.
-    3. Blitz-api.ai enrichment backup (Last).
+    1. RapidAPI (/search/byaddress -> /person_details_by_ID) with 429 skip.
+    2. Apollo.io people match.
+    3. LinkFinder AI + Prospeo enrichment.
+    4. Context.dev lookup backup.
     """
     formatted_name = _clean_owner_name(owner_name)
     if not address:
@@ -207,8 +301,10 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
     clean_street = re.split(r"[,#]|\b(?:apt|unit|ste|suite|lot)\b", address, flags=re.IGNORECASE)[0].strip()
     citystatezip = city if "TX" in city.upper() else f"{city}, TX"
 
-    # 1. Primary: RapidAPI Key Pool
+    # 1. Primary: RapidAPI Key Pool (skips keys that already hit 429 this run)
     for idx, api_key in enumerate(list(RAPIDAPI_KEYS_LIST)):
+        if api_key in EXHAUSTED_RAPIDAPI_KEYS:
+            continue
         try:
             time.sleep(1.5)
             url = f"https://{RAPIDAPI_HOST}/search/byaddress"
@@ -222,7 +318,8 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
             }
             res = requests.get(url, headers=headers, params=params, timeout=15)
             if res.status_code == 429:
-                log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Quota Hit (429)", "Trying next RapidAPI key...")
+                EXHAUSTED_RAPIDAPI_KEYS.add(api_key)
+                log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Quota Hit (429)", "Paused key for this run.")
                 continue
             if res.status_code == 200:
                 data = res.json()
@@ -250,7 +347,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                         detail_email = _fetch_rapidapi_person_email(str(person_id), api_key, formatted_name)
                         if detail_email:
                             return detail_email, formatted_name
-                    log_activity("DEBUG_INFO", f"RapidAPI Matched {formatted_name} (No Email)", f"Keys: {list(top_match.keys())[:6]}")
+                    log_activity("DEBUG_INFO", f"RapidAPI Matched {formatted_name} (No Email)", "Trying Apollo/Prospeo...")
                 else:
                     log_activity("DEBUG_INFO", f"RapidAPI 200 Empty for {clean_street}", str(data)[:140])
                 break
@@ -259,15 +356,20 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         except Exception as e:
             log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Exception", str(e)[:140])
 
-    # 2. Backup #1: Context.dev
+    # 2. Backup #1: Apollo.io
+    apollo_email = _lookup_via_apollo(formatted_name, citystatezip.strip())
+    if apollo_email:
+        return apollo_email, formatted_name
+
+    # 3. Backup #2: LinkFinder AI + Prospeo
+    prospeo_email = _lookup_via_linkfinder_and_prospeo(formatted_name, citystatezip.strip())
+    if prospeo_email:
+        return prospeo_email, formatted_name
+
+    # 4. Backup #3: Context.dev
     context_email = _lookup_via_context(formatted_name, clean_street, citystatezip.strip())
     if context_email:
         return context_email, formatted_name
-
-    # 3. Backup #2 (Last): Blitz-api.ai
-    blitz_email = _lookup_via_blitz(formatted_name, clean_street, citystatezip.strip())
-    if blitz_email:
-        return blitz_email, formatted_name
 
     return "", formatted_name
 
