@@ -255,6 +255,7 @@ def _lookup_via_linkfinder_and_prospeo(full_name: str, city_state: str) -> str:
             log_activity("DEBUG_ERROR", "Prospeo Exception", str(e)[:140])
 
     return ""
+ ""
 
 def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
     """Step 2 Backup #3: Context.dev contact/web lookup."""
@@ -272,8 +273,6 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
                 "query": f"{full_name} {street} {city_state} email".strip(),
                 "limit": 5,
             },
-            timeout=25,
-        )
             timeout=25,
         )
         if res.status_code in (200, 201):
