@@ -355,6 +355,37 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         except Exception as e:
             log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Exception", str(e)[:140])
 
+        # 1B. If RapidAPI hit 429 and we still don't have the owner's name, find the owner name via Context.dev
+    if not formatted_name and CONTEXT_API_KEY:
+        try:
+            name_res = requests.post(
+                CONTEXT_SEARCH_URL,
+                headers={
+                    "Authorization": f"Bearer {CONTEXT_API_KEY}",
+                    "x-api-key": CONTEXT_API_KEY,
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "query": f'"{clean_street}" "{citystatezip.strip()}" property owner OR resident',
+                    "limit": 3,
+                },
+                timeout=20,
+            )
+            if name_res.status_code == 200:
+                raw_txt = json.dumps(name_res.json())
+                direct_em = extract_valid_emails(raw_txt)
+                if direct_em:
+                    return direct_em[0], "Property Owner"
+                # Ask Gemini to extract just the homeowner's full name from the address search snippet
+                extracted_name = ask_gemini(
+                    f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {citystatezip} from this text, or return "NONE": {raw_txt[:1500]}'
+                )
+                if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
+                    formatted_name = _clean_owner_name(extracted_name)
+                    log_activity("DEBUG_INFO", f"Resolved Owner Name for {clean_street}", f"Owner: {formatted_name} -> Checking Apollo/Prospeo...")
+        except Exception as e:
+            log_activity("DEBUG_ERROR", "Address-to-Name Lookup Error", str(e)[:140])
+
     # 2. Backup #1: Apollo.io
     apollo_email = _lookup_via_apollo(formatted_name, citystatezip.strip())
     if apollo_email:
