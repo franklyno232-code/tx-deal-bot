@@ -48,6 +48,10 @@ FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "").strip()
 APOLLO_API_KEY = os.environ.get("APOLLO_API_KEY", "").strip()
 PROSPEO_API_KEY = os.environ.get("PROSPEO_API_KEY", "").strip()
 LINKFINDER_API_KEY = os.environ.get("LINKFINDER_API_KEY", "").strip()
+GAMALOGIC_API_KEY = os.environ.get("GAMALOGIC_API_KEY", "").strip()
+SCRAPERAPI_KEY = os.environ.get("SCRAPERAPI_KEY", "").strip()
+ZENROWS_API_KEY = os.environ.get("ZENROWS_API_KEY", "").strip()
+SCRAPINGBEE_API_KEY = os.environ.get("SCRAPINGBEE_API_KEY", "").strip()
 
 EXHAUSTED_RAPIDAPI_KEYS = set()
 
@@ -67,6 +71,10 @@ APOLLO_MATCH_URL = dec("aHR0cHM6Ly9hcGkuYXBvbGxvLmlvL2FwaS92MS9wZW9wbGUvbWF0Y2g=
 LINKFINDER_API_URL = dec("aHR0cHM6Ly9hcGkubGlua2ZpbmRlcmFpLmNvbQ==")
 PROSPEO_LINKEDIN_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9saW5rZWRpbi1lbWFpbC1maW5kZXI=")
 PROSPEO_EMAIL_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9lbWFpbC1maW5kZXI=")
+GAMALOGIC_FIND_URL = dec("aHR0cHM6Ly9hcGkuZ2FtYWxvZ2ljLmNvbS9lbWFpbC1kaXNjb3Zlcnkv")
+SCRAPERAPI_BASE_URL = dec("aHR0cHM6Ly9hcGkuc2NyYXBlcmFwaS5jb20v")
+ZENROWS_BASE_URL = dec("aHR0cHM6Ly9hcGkuemVucm93cy5jb20vdjEv")
+SCRAPINGBEE_BASE_URL = dec("aHR0cHM6Ly9hcHAuc2NyYXBpbmdiZWUuY29tL2FwaS92MS8=")
 
 DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "25"))
 OWNER_DAILY_LIMIT = int(os.environ.get("OWNER_DAILY_LIMIT", "25"))
@@ -97,6 +105,44 @@ def ask_gemini(prompt: str):
                 continue
             raise
 
+def _fetch_via_proxy_pool(target_url: str, render_js: bool = False) -> str:
+    """Rotates ScraperAPI -> ZenRows -> ScrapingBee to bypass anti-bot blocks."""
+    if SCRAPERAPI_KEY:
+        try:
+            params = {"api_key": SCRAPERAPI_KEY, "url": target_url}
+            if render_js:
+                params["render"] = "true"
+            res = requests.get(SCRAPERAPI_BASE_URL, params=params, timeout=35)
+            if res.status_code == 200 and len(res.text) > 500:
+                return res.text
+        except Exception as e:
+            log_activity("DEBUG_ERROR", "ScraperAPI Error", str(e)[:120])
+
+    if ZENROWS_API_KEY:
+        try:
+            params = {"apikey": ZENROWS_API_KEY, "url": target_url}
+            if render_js:
+                params["js_render"] = "true"
+            res = requests.get(ZENROWS_BASE_URL, params=params, timeout=35)
+            if res.status_code == 200 and len(res.text) > 500:
+                return res.text
+        except Exception as e:
+            log_activity("DEBUG_ERROR", "ZenRows Error", str(e)[:120])
+
+    if SCRAPINGBEE_API_KEY:
+        try:
+            params = {
+                "api_key": SCRAPINGBEE_API_KEY,
+                "url": target_url,
+                "render_js": "true" if render_js else "false",
+            }
+            res = requests.get(SCRAPINGBEE_BASE_URL, params=params, timeout=35)
+            if res.status_code == 200 and len(res.text) > 500:
+                return res.text
+        except Exception as e:
+            log_activity("DEBUG_ERROR", "ScrapingBee Error", str(e)[:120])
+
+    return ""
 
 def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = "") -> str:
     """Fetches detailed person record from RapidAPI (/person_details_by_ID, with /search/byname fallback)."""
@@ -264,6 +310,38 @@ def _lookup_via_linkfinder_and_prospeo(full_name: str, city_state: str) -> str:
 
     return ""
 
+def _lookup_via_gamalogic(full_name: str, domain_hint: str = "") -> str:
+    """Step 2 Backup #2B: Gamalogic email discovery & verification."""
+    if not GAMALOGIC_API_KEY or not full_name or full_name.lower() == "property owner":
+        return ""
+    parts = full_name.strip().split()
+    if len(parts) < 2:
+        return ""
+    first_name, last_name = parts[0], parts[-1]
+    domains_to_try = [domain_hint] if domain_hint else ["gmail.com", "yahoo.com", "outlook.com"]
+
+    for dom in domains_to_try:
+        try:
+            res = requests.get(
+                GAMALOGIC_FIND_URL,
+                params={
+                    "apikey": GAMALOGIC_API_KEY,
+                    "firstname": first_name,
+                    "lastname": last_name,
+                    "domain": dom,
+                },
+                timeout=15,
+            )
+            if res.status_code == 200:
+                data = res.json()
+                records = data.get("gamalogic_emailid_vrfy") or [{}]
+                status = str(records[0].get("message", "")).lower()
+                found_email = str(records[0].get("emailid", "")).strip().lower()
+                if "@" in found_email and status in ("valid", "catch all", "deliverable"):
+                    return found_email
+        except Exception as e:
+            log_activity("DEBUG_ERROR", "Gamalogic Exception", str(e)[:120])
+    return ""
 
 def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
     """Step 2 Backup #3: Context.dev contact/web lookup."""
@@ -297,9 +375,11 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
     """
     Step 2 Multi-Site Stack (Emails Only):
     1. RapidAPI (/search/byaddress -> /person_details_by_ID) with 429 skip.
-    2. Apollo.io people match.
-    3. LinkFinder AI + Prospeo enrichment.
-    4. Context.dev lookup backup.
+    2. Context.dev + Gemini Address-to-Name resolver.
+    3. Apollo.io people match.
+    4. LinkFinder AI + Prospeo enrichment.
+    5. Gamalogic email discovery.
+    6. Context.dev direct email lookup.
     """
     formatted_name = _clean_owner_name(owner_name)
     if not address:
@@ -354,7 +434,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                         detail_email = _fetch_rapidapi_person_email(str(person_id), api_key, formatted_name)
                         if detail_email:
                             return detail_email, formatted_name
-                    log_activity("DEBUG_INFO", f"RapidAPI Matched {formatted_name} (No Email)", "Trying Apollo/Prospeo...")
+                    log_activity("DEBUG_INFO", f"RapidAPI Matched {formatted_name} (No Email)", "Trying Apollo/Prospeo/Gamalogic...")
                 else:
                     log_activity("DEBUG_INFO", f"RapidAPI 200 Empty for {clean_street}", str(data)[:140])
                 break
@@ -363,7 +443,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         except Exception as e:
             log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Exception", str(e)[:140])
 
-        # 1B. If RapidAPI hit 429 and we still don't have the owner's name, find the owner name via Context.dev
+    # 1B. Resolve Owner Name via Context.dev + Gemini if still missing
     if not formatted_name and CONTEXT_API_KEY:
         try:
             name_res = requests.post(
@@ -384,13 +464,12 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                 direct_em = extract_valid_emails(raw_txt)
                 if direct_em:
                     return direct_em[0], "Property Owner"
-                # Ask Gemini to extract just the homeowner's full name from the address search snippet
                 extracted_name = ask_gemini(
                     f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {citystatezip} from this text, or return "NONE": {raw_txt[:1500]}'
                 )
                 if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
                     formatted_name = _clean_owner_name(extracted_name)
-                    log_activity("DEBUG_INFO", f"Resolved Owner Name for {clean_street}", f"Owner: {formatted_name} -> Checking Apollo/Prospeo...")
+                    log_activity("DEBUG_INFO", f"Resolved Owner Name for {clean_street}", f"Owner: {formatted_name} -> Checking Apollo/Prospeo/Gamalogic...")
         except Exception as e:
             log_activity("DEBUG_ERROR", "Address-to-Name Lookup Error", str(e)[:140])
 
@@ -404,12 +483,18 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
     if prospeo_email:
         return prospeo_email, formatted_name
 
-    # 4. Backup #3: Context.dev
+    # 4. Backup #3: Gamalogic Email Discovery
+    gamalogic_email = _lookup_via_gamalogic(formatted_name)
+    if gamalogic_email:
+        return gamalogic_email, formatted_name
+
+    # 5. Backup #4: Context.dev
     context_email = _lookup_via_context(formatted_name, clean_street, citystatezip.strip())
     if context_email:
         return context_email, formatted_name
 
     return "", formatted_name
+
 
 def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     """
