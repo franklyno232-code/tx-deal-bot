@@ -78,17 +78,25 @@ SMTP_HOST = os.environ.get("SMTP_HOST", "smtp" + ".gmail.com")
 IMAP_HOST = os.environ.get("IMAP_HOST", "imap" + ".gmail.com")
 
 def ask_gemini(prompt: str):
-    """Calls Gemini and returns parsed JSON (dict or list)."""
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-    )
-    raw_text = (response.text or "").strip()
-    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text)
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        return raw_text
+    """Calls Gemini with automatic retry on temporary 503 overload."""
+    for attempt in range(2):
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt,
+            )
+            raw_text = (response.text or "").strip()
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text)
+            try:
+                return json.loads(cleaned)
+            except json.JSONDecodeError:
+                return raw_text
+        except Exception as e:
+            if "503" in str(e) and attempt == 0:
+                time.sleep(3)
+                continue
+            raise
+
 
 def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = "") -> str:
     """Fetches detailed person record from RapidAPI (/person_details_by_ID, with /search/byname fallback)."""
