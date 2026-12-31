@@ -132,8 +132,7 @@ def _fetch_via_proxy_pool(target_url: str, render_js: bool = False) -> str:
             log_activity("DEBUG_INFO", f"{name} HTTP {res.status_code}", f"Trying next proxy for {target_url[:60]}")
         except Exception as e:
             log_activity("DEBUG_ERROR", f"{name} Error", str(e)[:120])
-
-            if DECODO_PROXY_URL and "://" in DECODO_PROXY_URL:
+    if DECODO_PROXY_URL and "://" in DECODO_PROXY_URL:
         try:
             res = requests.get(
                 target_url,
