@@ -64,6 +64,7 @@ PROSPEO_EMAIL_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9lbWFpbC1maW5kZXI=")
 GAMALOGIC_FIND_URL = dec("aHR0cHM6Ly9hcGkuZ2FtYWxvZ2ljLmNvbS9lbWFpbC1kaXNjb3Zlcnkv")
 SCRAPERAPI_BASE_URL = dec("aHR0cHM6Ly9hcGkuc2NyYXBlcmFwaS5jb20v")
 ZENROWS_BASE_URL = dec("aHR0cHM6Ly9hcGkuemVucm93cy5jb20vdjEv")
+DDG_HTML_URL = dec("aHR0cHM6Ly9odG1sLmR1Y2tkdWNrZ28uY29tL2h0bWwvP3E9")
 SCRAPINGBEE_BASE_URL = dec("aHR0cHM6Ly9hcHAuc2NyYXBpbmdiZWUuY29tL2FwaS92MS8=")
 
 DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "25"))
@@ -132,7 +133,7 @@ def _fetch_via_proxy_pool(target_url: str, render_js: bool = False) -> str:
         except Exception as e:
             log_activity("DEBUG_ERROR", f"{name} Error", str(e)[:120])
 
-    if DECODO_PROXY_URL:
+        if DECODO_PROXY_URL and "://" in DECODO_PROXY_URL:
         try:
             res = requests.get(
                 target_url,
@@ -555,7 +556,7 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
 def _lookup_via_proxy_and_alterlab(full_name: str, street: str, city_state: str) -> str:
     """Uses AlterLab + Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee -> Decodo) to find public contact pages."""
     query_str = urllib.parse.quote(f'"{full_name or street}" "{city_state}" "@gmail.com" OR "@yahoo.com"')
-    search_url = f"https://duckduckgo.com{query_str}"
+    search_url = f"{DDG_HTML_URL}{query_str}"
 
     if ALTERLAB_API_KEY:
         try:
@@ -572,7 +573,7 @@ def _lookup_via_proxy_and_alterlab(full_name: str, street: str, city_state: str)
         except Exception:
             pass
 
-    if SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY or DECODO_PROXY_URL:
+    if SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY or (DECODO_PROXY_URL and "://" in DECODO_PROXY_URL):
         html = _fetch_via_proxy_pool(search_url, render_js=False)
         if html:
             emails = extract_valid_emails(html)
@@ -623,7 +624,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         except Exception:
             pass
 
-    # 2. Resolve Owner Name via Context.dev + Gemini if still missing
+    # 2A. Resolve Owner Name via Context.dev + Gemini
     if not formatted_name and CONTEXT_API_KEY:
         try:
             name_res = requests.post(
@@ -645,7 +646,26 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         except Exception:
             pass
 
-    # 3. Enrichment & Proxy Pool Fallbacks
+    # 2B. Resolve Owner Name via Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee) + Gemini when RapidAPI is exhausted
+    if not formatted_name and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
+        q_name = urllib.parse.quote(f'"{clean_street}" "{citystatezip.strip()}" resident OR owner')
+        html = _fetch_via_proxy_pool(f"{DDG_HTML_URL}{q_name}", render_js=False)
+        if html:
+            direct_em = extract_valid_emails(html)
+            if direct_em:
+                return direct_em[0], "Property Owner"
+            clean_snip = " ".join(re.sub(r"<[^>]+>", " ", html).split())[:3000]
+            try:
+                extracted_name = ask_gemini(
+                    f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {citystatezip} from this search snippet, or return "NONE": {clean_snip}'
+                )
+                if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
+                    formatted_name = _clean_owner_name(extracted_name)
+                    log_activity("DEBUG_INFO", f"Resolved Name via Proxy Pool: {clean_street}", formatted_name)
+            except Exception:
+                pass
+
+    # 3. Enrichment & Proxy Pool Fallbacks (now powered by resolved owner name!)
     for source_tag, fn in [
         ("Apollo", lambda: _lookup_via_apollo(formatted_name)),
         ("Prospeo", lambda: _lookup_via_linkfinder_and_prospeo(formatted_name, citystatezip.strip())),
@@ -659,7 +679,6 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
             log_activity("DEBUG_INFO", f"Matched Email via {source_tag}", f"{clean_street} -> {found}")
             return found, formatted_name
 
-    
     log_activity("DEBUG_INFO", f"Skip-Trace Miss: {clean_street}", f"Resolved Name: '{formatted_name or 'NONE'}' | RapidAPI Exhausted: {len(EXHAUSTED_RAPIDAPI_KEYS)}/{len(RAPIDAPI_KEYS_LIST)}")
     return "", formatted_name
 
