@@ -1120,7 +1120,7 @@ def fetch_and_email_texas_deals():
             log_activity("DB_INSERT_ERROR", f"Failed processing lead {clean_addr}", str(e)[:140])
             continue
 
-       if added > 0:
+    if added > 0:
         log_activity("NEW_DEAL", f"Caught {added} New TX Property Owners", "Queued verified homeowner emails for outreach.")
 
 # ==============================================================================
@@ -1155,7 +1155,6 @@ def populate_texas_cash_buyers():
                     }).execute()
     except Exception:
         pass
-
 
 def generate_seller_contract_pdf(lead):
     offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
