@@ -9,23 +9,26 @@ const BUYER_LEGAL_NAME = 'Alexander Somtoochukwu Okeke';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-function generateHousePngDataUrl(size = 512) {
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const s = size / 512;
+const REAL_HOUSE_IMAGES = [
+  'https://unsplash.com',
+  'https://unsplash.com',
+  'https://unsplash.com',
+  'https://unsplash.com'
+];
 
+const AQUATIC_CREATURES_IMAGES = [
+  'https://unsplash.com',
+  'https://unsplash.com',
+  'https://unsplash.com',
+  'https://unsplash.com'
+];
+
+function drawFallbackHouseIcon(ctx, size) {
+  const s = size / 512;
   const grad = ctx.createLinearGradient(0, 0, size, size);
   grad.addColorStop(0, '#0f172a');
   grad.addColorStop(1, '#1e293b');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-
-  const glow = ctx.createRadialGradient(256 * s, 230 * s, 20 * s, 256 * s, 230 * s, 190 * s);
-  glow.addColorStop(0, 'rgba(16, 185, 129, 0.28)');
-  glow.addColorStop(1, 'rgba(16, 185, 129, 0)');
-  ctx.fillStyle = glow;
   ctx.fillRect(0, 0, size, size);
 
   ctx.fillStyle = '#059669';
@@ -47,43 +50,145 @@ function generateHousePngDataUrl(size = 512) {
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#0f172a';
-  ctx.beginPath();
-  ctx.roundRect(230 * s, 286 * s, 52 * s, 88 * s, [10 * s, 10 * s, 0, 0]);
-  ctx.fill();
-
-  ctx.fillStyle = '#fbbf24';
-  ctx.beginPath();
-  ctx.arc(270 * s, 332 * s, 4.5 * s, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#fbbf24';
-  ctx.beginPath();
-  ctx.roundRect(166 * s, 254 * s, 44 * s, 44 * s, 6 * s);
-  ctx.roundRect(302 * s, 254 * s, 44 * s, 44 * s, 6 * s);
-  ctx.fill();
-
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 3 * s;
-  ctx.beginPath();
-  ctx.moveTo(188 * s, 254 * s);
-  ctx.lineTo(188 * s, 298 * s);
-  ctx.moveTo(166 * s, 276 * s);
-  ctx.lineTo(210 * s, 276 * s);
-  ctx.moveTo(324 * s, 254 * s);
-  ctx.lineTo(324 * s, 298 * s);
-  ctx.moveTo(302 * s, 276 * s);
-  ctx.lineTo(346 * s, 276 * s);
-  ctx.stroke();
-
   ctx.fillStyle = '#34d399';
   ctx.font = `bold ${Math.round(38 * s)}px system-ui, -apple-system, sans-serif`;
   ctx.textAlign = 'center';
   ctx.fillText('TX WHOLESALE', 256 * s, 436 * s);
+}
+
+function generateHousePngDataUrl(size = 512, onReady = null) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const s = size / 512;
+
+  drawFallbackHouseIcon(ctx, size);
+
+  if (onReady) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      ctx.clearRect(0, 0, size, size);
+      ctx.drawImage(img, 0, 0, size, size);
+
+      const overlay = ctx.createLinearGradient(0, size * 0.45, 0, size);
+      overlay.addColorStop(0, 'rgba(15, 23, 42, 0.1)');
+      overlay.addColorStop(1, 'rgba(15, 23, 42, 0.92)');
+      ctx.fillStyle = overlay;
+      ctx.fillRect(0, 0, size, size);
+
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 14 * s;
+      ctx.strokeRect(7 * s, 7 * s, size - 14 * s, size - 14 * s);
+
+      ctx.fillStyle = '#34d399';
+      ctx.font = `bold ${Math.round(42 * s)}px system-ui, -apple-system, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText('TX WHOLESALE', 256 * s, 456 * s);
+
+      onReady(canvas.toDataURL('image/png'));
+    };
+    img.src = REAL_HOUSE_IMAGES[0];
+  }
 
   return canvas.toDataURL('image/png');
 }
 
+function RealHouseLiveLogo() {
+  const [index, setIndex] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setIndex(prev => (prev + 1) % REAL_HOUSE_IMAGES.length);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <div style={{
+      position: 'relative',
+      width: '44px',
+      height: '44px',
+      borderRadius: '10px',
+      overflow: 'hidden',
+      border: '2px solid #10b981',
+      boxShadow: '0 0 12px rgba(16, 185, 129, 0.45)',
+      flexShrink: 0,
+      background: '#0f172a'
+    }}>
+      {REAL_HOUSE_IMAGES.map((src, i) => (
+        <img
+          key={src}
+          src={src}
+          alt="Real House Logo"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            opacity: i === index ? 1 : 0,
+            transform: i === index ? 'scale(1.15)' : 'scale(1)',
+            transition: 'opacity 1.2s ease-in-out, transform 4s ease-out'
+          }}
+        />
+      ))}
+      <span style={{
+        position: 'absolute',
+        bottom: '1px',
+        right: '3px',
+        fontSize: '8px',
+        fontWeight: 'bold',
+        color: '#34d399',
+        textShadow: '0 1px 3px #000'
+      }}>TX</span>
+    </div>
+  );
+}
+
+function AquaticLiveBackground() {
+  const [index, setIndex] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setIndex(prev => (prev + 1) % AQUATIC_CREATURES_IMAGES.length);
+    }, 7000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <div style={{
+      position: 'fixed',
+      inset: 0,
+      zIndex: 0,
+      overflow: 'hidden',
+      pointerEvents: 'none',
+      background: '#020617'
+    }}>
+      {AQUATIC_CREATURES_IMAGES.map((src, i) => (
+        <div
+          key={src}
+          style={{
+            position: 'absolute',
+            inset: '-6%',
+            backgroundImage: `url(${src})`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+            opacity: i === index ? 0.42 : 0,
+            transform: i === index ? 'scale(1.1) translate(-1%, -1%)' : 'scale(1) translate(0%, 0%)',
+            transition: 'opacity 2s ease-in-out, transform 7s ease-in-out'
+          }}
+        />
+      ))}
+      <div style={{
+        position: 'absolute',
+        inset: 0,
+        background: 'radial-gradient(circle at top, rgba(2, 6, 23, 0.5) 0%, rgba(15, 23, 42, 0.88) 100%)'
+      }} />
+    </div>
+  );
+}
 function setupMobileAppPWA() {
   if (typeof document === 'undefined') return;
 
@@ -104,8 +209,12 @@ function setupMobileAppPWA() {
     m.content = content;
   });
 
-  const png180 = generateHousePngDataUrl(180);
-  const png512 = generateHousePngDataUrl(512);
+  const png180 = generateHousePngDataUrl(180, dataUrl => {
+    if (appleIcon) appleIcon.href = dataUrl;
+  });
+  const png512 = generateHousePngDataUrl(512, dataUrl => {
+    if (favicon) favicon.href = dataUrl;
+  });
 
   let appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
   if (!appleIcon) {
@@ -294,8 +403,8 @@ function App() {
     });
     await loadAllData();
   }
-// === PART 1 END ===
-    function downloadSellerContractPDF(lead) {
+
+  function downloadSellerContractPDF(lead) {
     const safeAddr = (lead.address || 'Property').replace(/[^a-zA-Z0-9]/g, '_').slice(0, 25);
     const filename = `Seller_Purchase_Agreement_${safeAddr}.pdf`;
 
@@ -458,9 +567,13 @@ function App() {
 
   if (!session) {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', padding: '16px', background: '#0f172a', color: '#fff' }}>
-        <form onSubmit={handleLogin} style={{ background: '#1e293b', padding: '24px', borderRadius: '12px', width: '100%', maxWidth: '360px' }}>
-          <h2 style={{ marginTop: 0 }}>TX AI Deal Portal</h2>
+      <div style={{ position: 'relative', display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', padding: '16px', color: '#fff' }}>
+        <AquaticLiveBackground />
+        <form onSubmit={handleLogin} style={{ position: 'relative', zIndex: 1, background: 'rgba(15, 23, 42, 0.85)', backdropFilter: 'blur(12px)', padding: '24px', borderRadius: '12px', width: '100%', maxWidth: '360px', border: '1px solid rgba(56, 189, 248, 0.35)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
+            <RealHouseLiveLogo />
+            <h2 style={{ margin: 0, fontSize: '20px' }}>TX AI Deal Portal</h2>
+          </div>
           <input type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} required style={{ width: '100%', padding: '10px', marginBottom: '12px', borderRadius: '6px', border: 'none', boxSizing: 'border-box' }} />
           <input type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required style={{ width: '100%', padding: '10px', marginBottom: '16px', borderRadius: '6px', border: 'none', boxSizing: 'border-box' }} />
           <button type="submit" style={{ width: '100%', padding: '10px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold' }}>Log In</button>
@@ -470,232 +583,238 @@ function App() {
   }
 
   return (
-    <div style={{ maxWidth: '900px', margin: '0 auto', padding: '16px', fontFamily: 'system-ui, -apple-system, sans-serif', color: '#f8fafc' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
-        <div>
-               <h2 style={{ margin: 0, fontSize: '18px' }}>TX AI Wholesale OS</h2>
-          <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-            Daily Outreach Cap: <strong style={{ color: sentLast24h >= 25 ? '#f87171' : '#34d399' }}>{sentLast24h}/25 emails</strong> sent (24h)
-          </span>
-        </div>
-        <div style={{ display: 'flex', gap: '6px' }}>
-          {!isInstalled && (
-            <button onClick={installToHomeScreen} style={{ padding: '6px 10px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}>
-              📲 Add to Home Screen
+    <div style={{ position: 'relative', minHeight: '100vh', fontFamily: 'system-ui, -apple-system, sans-serif', color: '#f8fafc' }}>
+      <AquaticLiveBackground />
+      <div style={{ position: 'relative', zIndex: 1, maxWidth: '900px', margin: '0 auto', padding: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px', background: 'rgba(15, 23, 42, 0.78)', backdropFilter: 'blur(10px)', padding: '10px 12px', borderRadius: '12px', border: '1px solid rgba(56, 189, 248, 0.25)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <RealHouseLiveLogo />
+            <div>
+              <h2 style={{ margin: 0, fontSize: '18px' }}>TX AI Wholesale OS</h2>
+              <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                Daily Outreach Cap: <strong style={{ color: sentLast24h >= 25 ? '#f87171' : '#34d399' }}>{sentLast24h}/25 emails</strong> sent (24h)
+              </span>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            {!isInstalled && (
+              <button onClick={installToHomeScreen} style={{ padding: '6px 10px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}>
+                📲 Add to Home Screen
+              </button>
+            )}
+            <button onClick={loadAllData} style={{ padding: '6px 10px', background: '#334155', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px' }}>
+              Refresh
             </button>
-          )}
-          <button onClick={loadAllData} style={{ padding: '6px 10px', background: '#334155', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px' }}>
-            Refresh
-          </button>
-          <button onClick={() => supabase.auth.signOut()} style={{ padding: '6px 10px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px' }}>
-            Logout
-          </button>
-        </div>
-      </div>
-
-      <div style={{ display: 'flex', gap: '6px', marginBottom: '16px' }}>
-        <button
-          onClick={() => setTab('deals')}
-          style={{ flex: 1, padding: '10px 6px', background: tab === 'deals' ? '#10b981' : '#1e293b', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', fontSize: '13px' }}
-        >
-          Owners / Deals ({leads.length})
-        </button>
-        <button
-          onClick={() => setTab('buyers')}
-          style={{ flex: 1, padding: '10px 6px', background: tab === 'buyers' ? '#3b82f6' : '#1e293b', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', fontSize: '13px' }}
-        >
-          Buyers ({buyers.length})
-        </button>
-        <button
-          onClick={() => setTab('activity')}
-          style={{ flex: 1, padding: '10px 6px', background: tab === 'activity' ? '#f59e0b' : '#1e293b', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', fontSize: '13px' }}
-        >
-          Activity ({logs.length})
-        </button>
-      </div>
-
-      {tab === 'deals' && (
-        <div>
-          <form onSubmit={addManualLead} style={{ display: 'flex', gap: '8px', marginBottom: '20px' }}>
-            <input
-              type="text"
-              placeholder="Paste Texas address, CAD owner name, or FSBO URL..."
-              value={manualInput}
-              onChange={e => setManualInput(e.target.value)}
-              style={{ flex: 1, padding: '12px', borderRadius: '8px', border: 'none', background: '#1e293b', color: '#fff' }}
-            />
-            <button type="submit" disabled={loading} style={{ padding: '12px 16px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold' }}>
-              {loading ? '...' : 'Scan'}
+            <button onClick={() => supabase.auth.signOut()} style={{ padding: '6px 10px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px' }}>
+              Logout
             </button>
-          </form>
-          <div style={{ display: 'grid', gap: '16px' }}>
-            {leads.map(lead => (
-              <div key={lead.id} style={{ background: '#1e293b', borderRadius: '12px', overflow: 'hidden', borderLeft: '4px solid #10b981' }}>
-                {lead.image_url && (
-                  <div onClick={() => openGoogleMaps(lead)} style={{ position: 'relative', cursor: 'pointer', background: '#0f172a', minHeight: '42px' }}>
-                    <img
-                      src={lead.image_url}
-                      alt={lead.address}
-                      onError={e => { e.target.style.display = 'none'; }}
-                      style={{ width: '100%', height: '165px', objectFit: 'cover', display: 'block' }}
-                    />
-                    <span style={{ position: 'absolute', bottom: '8px', right: '8px', background: 'rgba(15,23,42,0.9)', color: '#38bdf8', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', border: '1px solid #334155' }}>
-                      📍 Tap for Exact Google Maps Pin
-                    </span>
-                  </div>
-                )}
-
-                <div style={{ padding: '16px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <strong>{lead.address} ({lead.city})</strong>
-                    <span style={{ background: '#065f46', padding: '3px 10px', borderRadius: '999px', fontSize: '12px' }}>
-                      Score: {lead.deal_score || 8}/10 • {lead.status}
-                    </span>
-                  </div>
-
-                  <div style={{ margin: '8px 0', fontSize: '13px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
-                    {lead.owner_email ? (
-                      <span style={{ color: '#34d399', fontWeight: 'bold' }}>✅ {lead.owner_name || 'Owner'}: {lead.owner_email}</span>
-                    ) : (
-                      <span style={{ color: '#fbbf24' }}>⚠️ No Email Yet — Tap "Set Email"</span>
-                    )}
-                    <span style={{ background: '#0f172a', color: '#38bdf8', padding: '2px 8px', borderRadius: '6px', fontSize: '11px' }}>
-                      {getFollowUpLabel(lead.followup_stage)}
-                    </span>
-                  </div>
-
-                  <p style={{ margin: '6px 0 10px', color: '#94a3b8', fontSize: '14px' }}>
-                    ARV: <strong>${lead.estimated_arv || '—'}</strong> | Offer: <strong style={{ color: '#34d399' }}>${lead.offer_price || '—'}</strong> | Buyer Price: <strong style={{ color: '#60a5fa' }}>${(Number(lead.offer_price || 100000) + 10000).toLocaleString()}</strong>
-                  </p>
-
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
-                    {['Negotiating', 'Under Contract', 'Pitched to Buyers', 'Assigned / Closing'].map(stage => (
-                      <button
-                        key={stage}
-                        onClick={() => updateDealStage(lead, stage)}
-                        style={{ padding: '5px 9px', background: lead.status === stage ? '#f59e0b' : '#334155', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold' }}
-                      >
-                        {stage}
-                      </button>
-                    ))}
-                  </div>
-
-                  {lead.ai_email_draft && (
-                    <pre style={{ whiteSpace: 'pre-wrap', background: '#0f172a', padding: '10px', borderRadius: '8px', fontSize: '13px', color: '#cbd5e1', marginBottom: '12px' }}>
-                      {lead.ai_email_draft}
-                    </pre>
-                  )}
-
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                    <button
-                      onClick={() => downloadSellerContractPDF(lead)}
-                      style={{ flex: 1, minWidth: '160px', padding: '9px 12px', background: '#7c3aed', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
-                    >
-                      📄 Download Owner Purchase PDF
-                    </button>
-                    <button
-                      onClick={() => downloadBuyerContractPDF(lead)}
-                      style={{ flex: 1, minWidth: '160px', padding: '9px 12px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
-                    >
-                      📄 Download Buyer Assignment PDF
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    <button
-                      onClick={() => queueOwnerEmail(lead)}
-                      style={{ padding: '8px 12px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
-                    >
-                      Set Email & Auto-Send
-                    </button>
-                    <button
-                      onClick={() => sendSellerTrustProof(lead)}
-                      style={{ padding: '8px 12px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
-                    >
-                      🛡️ Send Seller Trust Proof
-                    </button>
-                    <button
-                      onClick={() => emailTitleCompany(lead)}
-                      style={{ padding: '8px 12px', background: '#059669', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
-                    >
-                      Email Title Co.
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
           </div>
         </div>
-      )}
 
-      {tab === 'buyers' && (
-        <div style={{ display: 'grid', gap: '12px' }}>
-          {buyers.map(b => {
-            const score = b.reputation_score || 7;
-            const badgeBg = score >= 9 ? '#065f46' : score >= 7 ? '#1e40af' : '#78350f';
-            return (
-              <div key={b.id} style={{ background: '#1e293b', padding: '16px', borderRadius: '10px', borderLeft: '4px solid #3b82f6' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: '15px' }}>{b.buyer_name}</strong>
-                  <span style={{ background: badgeBg, color: '#fff', padding: '3px 10px', borderRadius: '999px', fontSize: '11px', fontWeight: 'bold' }}>
-                    ⭐ {score}/10 • {b.reputation_tier || 'Established Local Flipper'}
-                  </span>
-                </div>
-
-                <p style={{ margin: '8px 0 4px', color: '#94a3b8', fontSize: '13px' }}>
-                  Market: <strong style={{ color: '#e2e8f0' }}>{b.target_city}</strong> | Max Budget: <strong style={{ color: '#60a5fa' }}>${b.max_budget}</strong> | Close: <strong style={{ color: '#34d399' }}>⚡ {b.closing_speed || '10-14 Days'}</strong>
-                </p>
-
-                {b.buyer_details && (
-                  <p style={{ margin: '4px 0', color: '#cbd5e1', fontSize: '13px' }}>{b.buyer_details}</p>
-                )}
-
-                <div style={{ margin: '6px 0 12px', fontSize: '12px', color: b.buyer_email ? '#38bdf8' : '#64748b' }}>
-                  {b.buyer_email ? `📧 Acquisitions Email: ${b.buyer_email}` : '📧 No public acquisitions email listed'}
-                </div>
-
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <button
-                    onClick={() => pitchBuyer(b)}
-                    style={{ padding: '7px 12px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
-                  >
-                    Pitch Latest Deal
-                  </button>
-                  <button
-                    onClick={() => rateBuyer(b)}
-                    style={{ padding: '7px 12px', background: '#334155', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
-                  >
-                    Update Reputation
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+        <div style={{ display: 'flex', gap: '6px', marginBottom: '16px' }}>
+                    <button
+            onClick={() => setTab('deals')}
+            style={{ flex: 1, padding: '10px 6px', background: tab === 'deals' ? '#10b981' : 'rgba(30, 41, 59, 0.85)', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', fontSize: '13px', backdropFilter: 'blur(6px)' }}
+          >
+            Owners / Deals ({leads.length})
+          </button>
+          <button
+            onClick={() => setTab('buyers')}
+            style={{ flex: 1, padding: '10px 6px', background: tab === 'buyers' ? '#3b82f6' : 'rgba(30, 41, 59, 0.85)', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', fontSize: '13px', backdropFilter: 'blur(6px)' }}
+          >
+            Buyers ({buyers.length})
+          </button>
+          <button
+            onClick={() => setTab('activity')}
+            style={{ flex: 1, padding: '10px 6px', background: tab === 'activity' ? '#f59e0b' : 'rgba(30, 41, 59, 0.85)', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', fontSize: '13px', backdropFilter: 'blur(6px)' }}
+          >
+            Activity ({logs.length})
+          </button>
         </div>
-      )}
 
-      {tab === 'activity' && (
-        <div style={{ display: 'grid', gap: '10px' }}>
-          {logs.length === 0 ? (
-            <p style={{ color: '#94a3b8' }}>No activity logs yet. Run the bot or queue an email to see live updates here!</p>
-          ) : (
-            logs.map(item => (
-              <div key={item.id} style={{ background: '#1e293b', padding: '14px', borderRadius: '10px', borderLeft: '4px solid #f59e0b' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: '#fbbf24', marginBottom: '4px' }}>
-                  <strong>{item.event_type}</strong>
-                  <span>{new Date(item.created_at).toLocaleString()}</span>
+        {tab === 'deals' && (
+          <div>
+            <form onSubmit={addManualLead} style={{ display: 'flex', gap: '8px', marginBottom: '20px' }}>
+              <input
+                type="text"
+                placeholder="Paste Texas address, CAD owner name, or FSBO URL..."
+                value={manualInput}
+                onChange={e => setManualInput(e.target.value)}
+                style={{ flex: 1, padding: '12px', borderRadius: '8px', border: '1px solid rgba(56, 189, 248, 0.25)', background: 'rgba(30, 41, 59, 0.88)', color: '#fff', backdropFilter: 'blur(8px)' }}
+              />
+              <button type="submit" disabled={loading} style={{ padding: '12px 16px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold' }}>
+                {loading ? '...' : 'Scan'}
+              </button>
+            </form>
+            <div style={{ display: 'grid', gap: '16px' }}>
+              {leads.map(lead => (
+                <div key={lead.id} style={{ background: 'rgba(30, 41, 59, 0.88)', backdropFilter: 'blur(10px)', borderRadius: '12px', overflow: 'hidden', borderLeft: '4px solid #10b981' }}>
+                  {lead.image_url && (
+                    <div onClick={() => openGoogleMaps(lead)} style={{ position: 'relative', cursor: 'pointer', background: '#0f172a', minHeight: '42px' }}>
+                      <img
+                        src={lead.image_url}
+                        alt={lead.address}
+                        onError={e => { e.target.style.display = 'none'; }}
+                        style={{ width: '100%', height: '165px', objectFit: 'cover', display: 'block' }}
+                      />
+                      <span style={{ position: 'absolute', bottom: '8px', right: '8px', background: 'rgba(15,23,42,0.9)', color: '#38bdf8', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', border: '1px solid #334155' }}>
+                        📍 Tap for Exact Google Maps Pin
+                      </span>
+                    </div>
+                  )}
+
+                  <div style={{ padding: '16px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <strong>{lead.address} ({lead.city})</strong>
+                      <span style={{ background: '#065f46', padding: '3px 10px', borderRadius: '999px', fontSize: '12px' }}>
+                        Score: {lead.deal_score || 8}/10 • {lead.status}
+                      </span>
+                    </div>
+
+                    <div style={{ margin: '8px 0', fontSize: '13px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                      {lead.owner_email ? (
+                        <span style={{ color: '#34d399', fontWeight: 'bold' }}>✅ {lead.owner_name || 'Owner'}: {lead.owner_email}</span>
+                      ) : (
+                        <span style={{ color: '#fbbf24' }}>⚠️ No Email Yet — Tap "Set Email"</span>
+                      )}
+                      <span style={{ background: '#0f172a', color: '#38bdf8', padding: '2px 8px', borderRadius: '6px', fontSize: '11px' }}>
+                        {getFollowUpLabel(lead.followup_stage)}
+                      </span>
+                    </div>
+
+                    <p style={{ margin: '6px 0 10px', color: '#94a3b8', fontSize: '14px' }}>
+                      ARV: <strong>${lead.estimated_arv || '—'}</strong> | Offer: <strong style={{ color: '#34d399' }}>${lead.offer_price || '—'}</strong> | Buyer Price: <strong style={{ color: '#60a5fa' }}>${(Number(lead.offer_price || 100000) + 10000).toLocaleString()}</strong>
+                    </p>
+
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                      {['Negotiating', 'Under Contract', 'Pitched to Buyers', 'Assigned / Closing'].map(stage => (
+                        <button
+                          key={stage}
+                          onClick={() => updateDealStage(lead, stage)}
+                          style={{ padding: '5px 9px', background: lead.status === stage ? '#f59e0b' : '#334155', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold' }}
+                        >
+                          {stage}
+                        </button>
+                      ))}
+                    </div>
+
+                    {lead.ai_email_draft && (
+                      <pre style={{ whiteSpace: 'pre-wrap', background: '#0f172a', padding: '10px', borderRadius: '8px', fontSize: '13px', color: '#cbd5e1', marginBottom: '12px' }}>
+                        {lead.ai_email_draft}
+                      </pre>
+                    )}
+
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                      <button
+                        onClick={() => downloadSellerContractPDF(lead)}
+                        style={{ flex: 1, minWidth: '160px', padding: '9px 12px', background: '#7c3aed', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
+                      >
+                        📄 Download Owner Purchase PDF
+                      </button>
+                      <button
+                        onClick={() => downloadBuyerContractPDF(lead)}
+                        style={{ flex: 1, minWidth: '160px', padding: '9px 12px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
+                      >
+                        📄 Download Buyer Assignment PDF
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        onClick={() => queueOwnerEmail(lead)}
+                        style={{ padding: '8px 12px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
+                      >
+                        Set Email & Auto-Send
+                      </button>
+                      <button
+                        onClick={() => sendSellerTrustProof(lead)}
+                        style={{ padding: '8px 12px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
+                      >
+                        🛡️ Send Seller Trust Proof
+                      </button>
+                      <button
+                        onClick={() => emailTitleCompany(lead)}
+                        style={{ padding: '8px 12px', background: '#059669', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
+                      >
+                        Email Title Co.
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <strong style={{ display: 'block', marginBottom: '4px' }}>{item.title}</strong>
-                <span style={{ color: '#94a3b8', fontSize: '13px' }}>{item.details}</span>
-              </div>
-            ))
-          )}
-        </div>
-      )}
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === 'buyers' && (
+          <div style={{ display: 'grid', gap: '12px' }}>
+            {buyers.map(b => {
+              const score = b.reputation_score || 7;
+              const badgeBg = score >= 9 ? '#065f46' : score >= 7 ? '#1e40af' : '#78350f';
+              return (
+                <div key={b.id} style={{ background: 'rgba(30, 41, 59, 0.88)', backdropFilter: 'blur(10px)', padding: '16px', borderRadius: '10px', borderLeft: '4px solid #3b82f6' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: '15px' }}>{b.buyer_name}</strong>
+                    <span style={{ background: badgeBg, color: '#fff', padding: '3px 10px', borderRadius: '999px', fontSize: '11px', fontWeight: 'bold' }}>
+                      ⭐ {score}/10 • {b.reputation_tier || 'Established Local Flipper'}
+                    </span>
+                  </div>
+
+                  <p style={{ margin: '8px 0 4px', color: '#94a3b8', fontSize: '13px' }}>
+                    Market: <strong style={{ color: '#e2e8f0' }}>{b.target_city}</strong> | Max Budget: <strong style={{ color: '#60a5fa' }}>${b.max_budget}</strong> | Close: <strong style={{ color: '#34d399' }}>⚡ {b.closing_speed || '10-14 Days'}</strong>
+                  </p>
+
+                  {b.buyer_details && (
+                    <p style={{ margin: '4px 0', color: '#cbd5e1', fontSize: '13px' }}>{b.buyer_details}</p>
+                  )}
+
+                  <div style={{ margin: '6px 0 12px', fontSize: '12px', color: b.buyer_email ? '#38bdf8' : '#64748b' }}>
+                    {b.buyer_email ? `📧 Acquisitions Email: ${b.buyer_email}` : '📧 No public acquisitions email listed'}
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      onClick={() => pitchBuyer(b)}
+                      style={{ padding: '7px 12px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
+                    >
+                      Pitch Latest Deal
+                    </button>
+                    <button
+                      onClick={() => rateBuyer(b)}
+                      style={{ padding: '7px 12px', background: '#334155', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold' }}
+                    >
+                      Update Reputation
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {tab === 'activity' && (
+          <div style={{ display: 'grid', gap: '10px' }}>
+            {logs.length === 0 ? (
+              <p style={{ color: '#94a3b8' }}>No activity logs yet. Run the bot or queue an email to see live updates here!</p>
+            ) : (
+              logs.map(item => (
+                <div key={item.id} style={{ background: 'rgba(30, 41, 59, 0.88)', backdropFilter: 'blur(10px)', padding: '14px', borderRadius: '10px', borderLeft: '4px solid #f59e0b' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: '#fbbf24', marginBottom: '4px' }}>
+                    <strong>{item.event_type}</strong>
+                    <span>{new Date(item.created_at).toLocaleString()}</span>
+                  </div>
+                  <strong style={{ display: 'block', marginBottom: '4px' }}>{item.title}</strong>
+                  <span style={{ color: '#94a3b8', fontSize: '13px' }}>{item.details}</span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(<App />);
-          
-          
+
+
+        
