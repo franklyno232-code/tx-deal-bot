@@ -534,8 +534,6 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                 if direct_em:
                     return direct_em[0], "Property Owner"
                 extracted_name = ask_gemini(
-
-                extracted_name = ask_gemini(
                     f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {citystatezip} from this text, or return "NONE": {raw_txt[:1500]}'
                 )
                 if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
