@@ -1083,27 +1083,6 @@ def generate_buyer_assignment_pdf(lead, buyer_name="Cash Buyer / Assignee"):
         f"3. UNDERLYING CONTRACT: Purchase Agreement dated {today_str} between Assignor and",
         f"   {lead.get('owner_name', 'Property Owner')} ('Seller') for {lead['address']}, {lead['city']}, TX.",
         f"4. ASSIGNMENT CONSIDERATION: Assignee agrees to pay a total wholesale price of",
-def generate_buyer_assignment_pdf(lead, buyer_name="Cash Buyer / Assignee"):
-    offer_price = int(float(lead.get("offer_price") or 100000))
-    assignment_fee = 10000
-    total_buyer_price = offer_price + assignment_fee
-    today_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
-    pdf_path = f"/tmp/Buyer_Assignment_Agreement_{lead['id']}.pdf"
-
-    pdf = FPDF()
-    pdf.add_page()
-    pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 10, "TEXAS ASSIGNMENT OF REAL ESTATE PURCHASE CONTRACT", ln=True, align="C")
-    pdf.ln(4)
-
-    pdf.set_font("Helvetica", "", 10)
-    lines = [
-        f"Date: {today_str}",
-        f"1. ASSIGNOR: {BUYER_LEGAL_NAME} ('Assignor')",
-        f"2. ASSIGNEE: {buyer_name} ('Assignee / End Cash Buyer')",
-        f"3. UNDERLYING CONTRACT: Purchase Agreement dated {today_str} between Assignor and",
-        f"   {lead.get('owner_name', 'Property Owner')} ('Seller') for {lead['address']}, {lead['city']}, TX.",
-        "4. ASSIGNMENT CONSIDERATION: Assignee agrees to pay a total wholesale price of",
         f"   ${total_buyer_price:,} USD (comprising ${offer_price:,} contract price + ${assignment_fee:,} assignment fee).",
         "5. NON-REFUNDABLE EARNEST MONEY: Assignee shall deposit $3,000 non-refundable earnest money",
         "   with the designated Texas Title Company within 24 hours of signing.",
