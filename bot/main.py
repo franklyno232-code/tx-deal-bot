@@ -1120,10 +1120,10 @@ def fetch_and_email_texas_deals():
         clean_addr = str(d.get("address") or "").strip()
         city = str(d.get("city") or "Texas").strip()
 
-        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", caught_email):
+             if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", caught_email):
             continue
 
-      try:
+        try:
             exists_em = supabase.table("leads").select("id").eq("owner_email", caught_email).execute().data
             exists_addr = supabase.table("leads").select("id").ilike("address", clean_addr).execute().data
             if exists_em or exists_addr:
