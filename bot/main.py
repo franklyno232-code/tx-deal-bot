@@ -229,7 +229,8 @@ def process_outbound_queue():
             f"Please feel free to reply directly to this email if you are open to seeing the numbers.\n\n"
             f"Best regards,\n{SENDER_SHORT_NAME}"
         )
-   if send_cold_email(to_email, subject, draft):
+
+        if send_cold_email(to_email, subject, draft):
             now_iso = datetime.now(timezone.utc).isoformat()
             try:
                 supabase.table("leads").update({
