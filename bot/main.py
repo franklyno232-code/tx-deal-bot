@@ -229,8 +229,7 @@ def process_outbound_queue():
             f"Please feel free to reply directly to this email if you are open to seeing the numbers.\n\n"
             f"Best regards,\n{SENDER_SHORT_NAME}"
         )
-
-        if send_cold_email(to_email, subject, draft):
+   if send_cold_email(to_email, subject, draft):
             now_iso = datetime.now(timezone.utc).isoformat()
             try:
                 supabase.table("leads").update({
@@ -246,7 +245,7 @@ def process_outbound_queue():
             time.sleep(random.uniform(4, 8))
 
 
-def send_follow_up_emails():
+def send_follow_up_emails():     
     """Sends Day 3, Day 7, and Day 14 follow-ups to silent owners within the 25/day cap."""
     sent_today = get_todays_sent_count()
     remaining = max(0, DAILY_EMAIL_LIMIT - sent_today)
@@ -342,9 +341,25 @@ def send_follow_up_emails():
                 log_activity("DB_ERROR", f"Follow-up sent but DB update failed for ID {lead['id']}", str(db_err)[:200])
                 supabase.table("leads").update({"status": "Followed Up"}).eq("id", lead["id"]).execute()
 
+            
             log_activity("FOLLOWUP_EMAIL", f"Sent Follow-Up #{stage} to {owner_name}", f"{address} -> {to_email}")
             sent_now += 1
             time.sleep(random.uniform(4, 8))
+
+    # 👇 PASTE UPDATE 1 RIGHT HERE (4 spaces indented, aligned with `for lead in active_leads:`) 👇
+    if sent_now == 0 and active_leads:
+        summary = []
+        for l in active_leads[:6]:
+            ts = l.get("last_contacted_at") or l.get("created_at")
+            if ts:
+                dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                hrs = round((now - dt).total_seconds() / 3600.0, 1)
+                summary.append(f"{l.get('address', '?')[:20]} (S{l.get('followup_stage', 1)}: {hrs}h)")
+        if summary:
+            log_activity("DEBUG_INFO", "Follow-Up Timers Status", " | ".join(summary))
+    # 👆 END OF UPDATE 1 👆
 
 # ==============================================================================
 # 3. SKIP-TRACING & MULTI-API OWNER EMAIL LOOKUP
@@ -553,8 +568,9 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
 
 
 def _lookup_via_proxy_and_alterlab(full_name: str, street: str, city_state: str) -> str:
-    """Uses AlterLab + Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee -> Decodo) to find public contact pages."""
-    query_str = urllib.parse.quote(f'"{full_name or street}" "{city_state}" "@gmail.com" OR "@yahoo.com"')
+    """Uses AlterLab + Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee -> Decodo) to find property-specific emails."""
+    target_term = f'"{full_name}" "{street}"' if full_name else f'"{street}"'
+    query_str = urllib.parse.quote(f'{target_term} "{city_state}" "@gmail.com" OR "@yahoo.com" OR "@hotmail.com" OR "@aol.com"')
     search_url = f"{DDG_HTML_URL}{query_str}"
 
     if ALTERLAB_API_KEY:
@@ -1106,9 +1122,10 @@ def fetch_and_email_texas_deals():
         if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", caught_email):
             continue
 
-        try:
-            exists = supabase.table("leads").select("id").eq("owner_email", caught_email).execute().data
-            if exists:
+      try:
+            exists_em = supabase.table("leads").select("id").eq("owner_email", caught_email).execute().data
+            exists_addr = supabase.table("leads").select("id").ilike("address", clean_addr).execute().data
+            if exists_em or exists_addr:
                 continue
 
             try:
@@ -1438,6 +1455,5 @@ if __name__ == "__main__":
     populate_texas_cash_buyers()
     process_manual_queue()
     fetch_and_email_texas_deals()
+    process_outbound_queue()
     sync_downloadable_contracts_to_db()
-
-
