@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.mime.application import MIMEApplication
+
 import pandas as pd
 import requests
 from fpdf import FPDF
@@ -20,8 +21,53 @@ from supabase import create_client
 from google import genai
 from homeharvest import scrape_property
 
+# ==============================================================================
+# 1. INITIALIZATION & ENVIRONMENT CONFIG
+# ==============================================================================
 supabase = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+
+GMAIL_USER = os.environ.get("GMAIL_USER", "").strip()
+GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "").strip()
+
+RAPIDAPI_KEYS_LIST = [k.strip() for k in os.environ.get("RAPIDAPI_KEY", "").split(",") if k.strip()]
+CONTEXT_API_KEY = os.environ.get("CONTEXT_API_KEY", "").strip()
+FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "").strip()
+APOLLO_API_KEY = os.environ.get("APOLLO_API_KEY", "").strip()
+PROSPEO_API_KEY = os.environ.get("PROSPEO_API_KEY", "").strip()
+LINKFINDER_API_KEY = os.environ.get("LINKFINDER_API_KEY", "").strip()
+GAMALOGIC_API_KEY = os.environ.get("GAMALOGIC_API_KEY", "").strip()
+
+EXHAUSTED_RAPIDAPI_KEYS = set()
+
+def dec(s: str) -> str:
+    return base64.b64decode(s).decode("utf-8")
+
+RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
+FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92Mi9zY3JhcGU=")
+CONTEXT_SEARCH_URL = dec("aHR0cHM6Ly9hcGkuY29udGV4dC5kZXYvdjEvc2VhcmNo")
+ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
+ARCGIS_BASE = dec("aHR0cHM6Ly9zZXJ2ZXIuYXJjZ2lzb25saW5lLmNvbS9BcmNHSVMvcmVzdC9zZXJ2aWNlcy9Xb3JsZF9JbWFnZXJ5L01hcFNlcnZlci9leHBvcnQ=")
+NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
+APOLLO_MATCH_URL = dec("aHR0cHM6Ly9hcGkuYXBvbGxvLmlvL2FwaS92MS9wZW9wbGUvbWF0Y2g=")
+LINKFINDER_API_URL = dec("aHR0cHM6Ly9hcGkubGlua2ZpbmRlcmFpLmNvbQ==")
+PROSPEO_LINKEDIN_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9saW5rZWRpbi1lbWFpbC1maW5kZXI=")
+PROSPEO_EMAIL_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9lbWFpbC1maW5kZXI=")
+GAMALOGIC_FIND_URL = dec("aHR0cHM6Ly9hcGkuZ2FtYWxvZ2ljLmNvbS9lbWFpbC1kaXNjb3Zlcnkv")
+
+DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "25"))
+BUYER_DAILY_LIMIT = int(os.environ.get("BUYER_DAILY_LIMIT", "25"))
+
+SENDER_SHORT_NAME = os.environ.get("SENDER_SHORT_NAME", "Alex")
+BUYER_LEGAL_NAME = os.environ.get("BUYER_LEGAL_NAME", "Alexander Somtoochukwu Okeke")
+SMTP_HOST = os.environ.get("SMTP_HOST", "smtp" + ".gmail.com")
+IMAP_HOST = os.environ.get("IMAP_HOST", "imap" + ".gmail.com")
+
+BROWSER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.5",
+}
 
 
 def log_activity(event_type: str, title: str, details: str = ""):
@@ -32,58 +78,9 @@ def log_activity(event_type: str, title: str, details: str = ""):
             "title": title,
             "details": str(details)[:1000],
         }).execute()
-    except Exception:
-        pass
+    except Exception as e:
+        print("Activity log DB error:", e)
 
-
-GMAIL_USER = os.environ.get("GMAIL_USER", "")
-GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "")
-
-# Pulled strictly from GitHub Actions Secrets
-RAPIDAPI_KEYS_LIST = [k.strip() for k in os.environ.get("RAPIDAPI_KEY", "").split(",") if k.strip()]
-ALTERLAB_API_KEY = os.environ.get("ALTERLAB_API_KEY", "").strip()
-BLITZ_API_KEY = os.environ.get("BLITZ_API_KEY", "").strip()
-CONTEXT_API_KEY = os.environ.get("CONTEXT_API_KEY", "").strip()
-FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "").strip()
-APOLLO_API_KEY = os.environ.get("APOLLO_API_KEY", "").strip()
-PROSPEO_API_KEY = os.environ.get("PROSPEO_API_KEY", "").strip()
-LINKFINDER_API_KEY = os.environ.get("LINKFINDER_API_KEY", "").strip()
-GAMALOGIC_API_KEY = os.environ.get("GAMALOGIC_API_KEY", "").strip()
-SCRAPERAPI_KEY = os.environ.get("SCRAPERAPI_KEY", "").strip()
-ZENROWS_API_KEY = os.environ.get("ZENROWS_API_KEY", "").strip()
-SCRAPINGBEE_API_KEY = os.environ.get("SCRAPINGBEE_API_KEY", "").strip()
-
-EXHAUSTED_RAPIDAPI_KEYS = set()
-
-# Base64-decoded API URLs
-def dec(s: str) -> str:
-    return base64.b64decode(s).decode("utf-8")
-
-RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
-FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92Mi9zY3JhcGU=")
-ALTERLAB_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuYWx0ZXJsYWIuaW8vdjEvc2NyYXBl")
-BLITZ_ENRICH_URL = dec("aHR0cHM6Ly9hcGkuYmxpdHotYXBpLmFpL3YyL2VucmljaG1lbnQvcGVyc29u")
-CONTEXT_SEARCH_URL = dec("aHR0cHM6Ly9hcGkuY29udGV4dC5kZXYvdjEvc2VhcmNo")
-ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
-ARCGIS_BASE = dec("aHR0cHM6Ly9zZXJ2ZXIuYXJjZ2lzb25saW5lLmNvbS9BcmNHSVMvcmVzdC9zZXJ2aWNlcy9Xb3JsZF9JbWFnZXJ5L01hcFNlcnZlci9leHBvcnQ=")
-NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
-APOLLO_MATCH_URL = dec("aHR0cHM6Ly9hcGkuYXBvbGxvLmlvL2FwaS92MS9wZW9wbGUvbWF0Y2g=")
-LINKFINDER_API_URL = dec("aHR0cHM6Ly9hcGkubGlua2ZpbmRlcmFpLmNvbQ==")
-PROSPEO_LINKEDIN_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9saW5rZWRpbi1lbWFpbC1maW5kZXI=")
-PROSPEO_EMAIL_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9lbWFpbC1maW5kZXI=")
-GAMALOGIC_FIND_URL = dec("aHR0cHM6Ly9hcGkuZ2FtYWxvZ2ljLmNvbS9lbWFpbC1kaXNjb3Zlcnkv")
-SCRAPERAPI_BASE_URL = dec("aHR0cHM6Ly9hcGkuc2NyYXBlcmFwaS5jb20v")
-ZENROWS_BASE_URL = dec("aHR0cHM6Ly9hcGkuemVucm93cy5jb20vdjEv")
-SCRAPINGBEE_BASE_URL = dec("aHR0cHM6Ly9hcHAuc2NyYXBpbmdiZWUuY29tL2FwaS92MS8=")
-
-DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "25"))
-OWNER_DAILY_LIMIT = int(os.environ.get("OWNER_DAILY_LIMIT", "25"))
-BUYER_DAILY_LIMIT = int(os.environ.get("BUYER_DAILY_LIMIT", "25"))
-
-SENDER_SHORT_NAME = os.environ.get("SENDER_SHORT_NAME", "Alex")
-BUYER_LEGAL_NAME = os.environ.get("BUYER_LEGAL_NAME", "Alexander Somtoochukwu Okeke")
-SMTP_HOST = os.environ.get("SMTP_HOST", "smtp" + ".gmail.com")
-IMAP_HOST = os.environ.get("IMAP_HOST", "imap" + ".gmail.com")
 
 def ask_gemini(prompt: str):
     """Calls Gemini with automatic retry on temporary 503 overload."""
@@ -105,51 +102,237 @@ def ask_gemini(prompt: str):
                 continue
             raise
 
-def _fetch_via_proxy_pool(target_url: str, render_js: bool = False) -> str:
-    """Rotates ScraperAPI -> ZenRows -> ScrapingBee to bypass anti-bot blocks."""
-    if SCRAPERAPI_KEY:
-        try:
-            params = {"api_key": SCRAPERAPI_KEY, "url": target_url}
-            if render_js:
-                params["render"] = "true"
-            res = requests.get(SCRAPERAPI_BASE_URL, params=params, timeout=35)
-            if res.status_code == 200 and len(res.text) > 500:
-                return res.text
-        except Exception as e:
-            log_activity("DEBUG_ERROR", "ScraperAPI Error", str(e)[:120])
 
-    if ZENROWS_API_KEY:
-        try:
-            params = {"apikey": ZENROWS_API_KEY, "url": target_url}
-            if render_js:
-                params["js_render"] = "true"
-            res = requests.get(ZENROWS_BASE_URL, params=params, timeout=35)
-            if res.status_code == 200 and len(res.text) > 500:
-                return res.text
-        except Exception as e:
-            log_activity("DEBUG_ERROR", "ZenRows Error", str(e)[:120])
+# ==============================================================================
+# 2. OUTBOUND EMAIL, RATE LIMITING & 3-DAY FOLLOW-UP ENGINE
+# ==============================================================================
+def send_cold_email(to_email: str, subject: str, body: str, pdf_path: str = None, pdf_name: str = None) -> bool:
+    if not GMAIL_USER or not GMAIL_PASS:
+        log_activity("EMAIL_ERROR", "Missing Gmail Credentials", "Check GMAIL_USER and GMAIL_APP_PASSWORD in GitHub Secrets.")
+        return False
+    if not to_email or "@" not in to_email:
+        return False
 
-    if SCRAPINGBEE_API_KEY:
-        try:
-            params = {
-                "api_key": SCRAPINGBEE_API_KEY,
-                "url": target_url,
-                "render_js": "true" if render_js else "false",
-            }
-            res = requests.get(SCRAPINGBEE_BASE_URL, params=params, timeout=35)
-            if res.status_code == 200 and len(res.text) > 500:
-                return res.text
-        except Exception as e:
-            log_activity("DEBUG_ERROR", "ScrapingBee Error", str(e)[:120])
+    clean_to = to_email.strip().lower()
+    domain = clean_to.split("@")[-1]
+    if domain in ("example.com", "test.com", "none", "unknown", "domain.com"):
+        return False
 
-    return ""
+    try:
+        msg = MIMEMultipart()
+        msg["Subject"] = subject
+        msg["From"] = f"{BUYER_LEGAL_NAME} - Texas Cash Acquisitions <{GMAIL_USER}>"
+        msg["To"] = clean_to
+        msg.attach(MIMEText(body, "plain"))
+
+        if pdf_path and os.path.exists(pdf_path):
+            with open(pdf_path, "rb") as f:
+                part = MIMEApplication(f.read(), Name=pdf_name or "Contract.pdf")
+                part["Content-Disposition"] = f'attachment; filename="{pdf_name or "Contract.pdf"}"'
+                msg.attach(part)
+
+        with smtplib.SMTP_SSL(SMTP_HOST, 465, timeout=20) as server:
+            server.login(GMAIL_USER, GMAIL_PASS)
+            server.send_message(msg)
+        return True
+    except Exception as e:
+        log_activity("EMAIL_ERROR", f"SMTP Failed for {clean_to}", str(e)[:250])
+        return False
+
+
+def get_todays_sent_count(event_types=None) -> int:
+    """Counts outbound emails sent in the last 24 hours for the given event types."""
+    if event_types is None:
+        event_types = ["OUTBOUND_EMAIL", "FOLLOWUP_EMAIL"]
+    try:
+        since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        logs = supabase.table("activity_logs").select("id").in_(
+            "event_type", event_types
+        ).gte("created_at", since).execute().data
+        return len(logs)
+    except Exception:
+        return 0
+
+
+def process_outbound_queue():
+    """Sends initial cash offer emails to 'Ready to Email' property owners up to 25/day."""
+    sent_today = get_todays_sent_count()
+    remaining = max(0, DAILY_EMAIL_LIMIT - sent_today)
+    if remaining == 0:
+        log_activity("RATE_LIMIT", "Daily 25-Email Limit Reached", "Paused outbound queue for 24h.")
+        return
+
+    try:
+        ready = supabase.table("leads").select("*").eq("status", "Ready to Email").limit(remaining).execute().data
+    except Exception as e:
+        log_activity("DB_ERROR", "Failed fetching Ready to Email leads", str(e)[:200])
+        return
+
+    if not ready:
+        return
+
+    for lead in ready:
+        to_email = (lead.get("owner_email") or "").strip()
+        if "@" not in to_email:
+            continue
+
+        subject = f"Cash Offer Inquiry for {lead['address']} ({lead['city']})"
+        draft = lead.get("ai_email_draft") or (
+            f"Hi {lead.get('owner_name', 'there')},\n\n"
+            f"I am a direct Texas real estate investor looking to buy another property in {lead['city']}. "
+            f"Would you consider a fair, as-is cash offer of ${int(float(lead.get('offer_price') or 100000)):,} for {lead['address']} "
+            f"with zero realtor fees and all closing costs covered by us?\n\n"
+            f"Please feel free to reply directly to this email if you are open to seeing the numbers.\n\n"
+            f"Best regards,\n{SENDER_SHORT_NAME}"
+        )
+
+        if send_cold_email(to_email, subject, draft):
+            now_iso = datetime.now(timezone.utc).isoformat()
+            try:
+                supabase.table("leads").update({
+                    "status": "Emailed (In Progress)",
+                    "followup_stage": 1,
+                    "last_contacted_at": now_iso,
+                }).eq("id", lead["id"]).execute()
+            except Exception as db_err:
+                log_activity("DB_ERROR", f"Email sent but DB update failed for ID {lead['id']}", str(db_err)[:200])
+                supabase.table("leads").update({"status": "Emailed (In Progress)"}).eq("id", lead["id"]).execute()
+
+            log_activity("OUTBOUND_EMAIL", f"Initial Offer Sent to {lead.get('owner_name', 'Owner')}", f"{lead['address']} -> {to_email}")
+            time.sleep(random.uniform(4, 8))
+
+
+def send_follow_up_emails():
+    """Sends Day 3, Day 7, and Day 14 follow-ups to silent owners within the 25/day cap."""
+    sent_today = get_todays_sent_count()
+    remaining = max(0, DAILY_EMAIL_LIMIT - sent_today)
+    if remaining == 0:
+        return
+
+    now = datetime.now(timezone.utc)
+    try:
+        active_leads = supabase.table("leads").select("*").in_(
+            "status", ["Emailed (In Progress)", "Followed Up"]
+        ).execute().data
+    except Exception as e:
+        log_activity("DB_ERROR", "Failed fetching leads for follow-up", str(e)[:200])
+        return
+
+    sent_now = 0
+    for lead in active_leads:
+        if sent_now >= remaining:
+            break
+
+        stage = int(lead.get("followup_stage") or 1)
+        if stage >= 4:
+            continue
+
+        last_str = lead.get("last_contacted_at") or lead.get("created_at")
+        if not last_str:
+            continue
+
+        try:
+            last_dt = datetime.fromisoformat(str(last_str).replace("Z", "+00:00"))
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            log_activity("DEBUG_ERROR", f"Bad timestamp on lead {lead.get('id')}", str(last_str))
+            continue
+        hours_since = (now - last_dt).total_seconds() / 3600.0
+        offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
+        owner_name = lead.get("owner_name", "there")
+        address = lead.get("address", "your property")
+
+        subject = ""
+        body = ""
+
+        # Stage 1 -> Follow-Up #1 at ~3 Days (70 hours accounts for cron timing variance)
+        if stage == 1 and hours_since >= 70:
+            subject = f"Re: Cash Offer Inquiry for {address}"
+            body = (
+                f"Hi {owner_name},\n\n"
+                f"Just following up on my note from a few days ago regarding {address}. "
+                f"To be completely transparent about how we work: I am a direct Texas investor/acquisition specialist. "
+                f"We buy properties strictly AS-IS (you don't need to clean, repair, or pay any realtor commissions), "
+                f"and we close through an established Texas title company in 14 days.\n\n"
+                f"Even if our {offer_amt} estimate isn't quite what you had in mind, reply back with a number that works for you.\n\n"
+                f"Best,\n{SENDER_SHORT_NAME}"
+            )
+        # Stage 2 -> Follow-Up #2 at ~7 Days (94 hours after Follow-Up #1)
+        elif stage == 2 and hours_since >= 94:
+            subject = f"Quick question about {address}"
+            body = (
+                f"Hi {owner_name},\n\n"
+                f"I wanted to check in one more time on {address}. Many homeowners we work with in Texas appreciate "
+                f"avoiding months of showings, inspection repairs, and 6% agent fees.\n\n"
+                f"If you would like me to email over a simple 1-page Texas Purchase Agreement for {offer_amt} just so you can review "
+                f"the terms with zero obligation, simply reply 'Yes' to this email.\n\n"
+                f"Warm regards,\n{BUYER_LEGAL_NAME}\nTexas Cash Acquisitions"
+            )
+        # Stage 3 -> Follow-Up #3 at ~14 Days (166 hours after Follow-Up #2)
+        elif stage == 3 and hours_since >= 166:
+            subject = f"Closing my file for {address}"
+            body = (
+                f"Hi {owner_name},\n\n"
+                f"Since I haven't heard back, I'll assume now isn't the right time to sell {address} and will close out my file for now. "
+                f"If your plans change down the road and you ever want a fast, hassle-free cash closing, just reply to this thread.\n\n"
+                f"Wishing you all the best,\n{SENDER_SHORT_NAME}"
+            )
+
+        if subject and body and send_cold_email(lead["owner_email"], subject, body):
+            try:
+                supabase.table("leads").update({
+                    "status": "Followed Up",
+                    "followup_stage": stage + 1,
+                    "last_contacted_at": now.isoformat(),
+                }).eq("id", lead["id"]).execute()
+            except Exception as db_err:
+                log_activity("DB_ERROR", f"Follow-up sent but DB update failed for ID {lead['id']}", str(db_err)[:200])
+                supabase.table("leads").update({"status": "Followed Up"}).eq("id", lead["id"]).execute()
+
+            log_activity("FOLLOWUP_EMAIL", f"Sent Follow-Up #{stage} to {owner_name}", f"{address} -> {lead['owner_email']}")
+            sent_now += 1
+            time.sleep(random.uniform(4, 8))
+
+# ==============================================================================
+# 3. SKIP-TRACING & PROPERTY OWNER EMAIL LOOKUP
+# ==============================================================================
+def _clean_owner_name(raw_name: str) -> str:
+    if not raw_name:
+        return ""
+    cleaned = re.sub(
+        r"\b(LLC|INC|CORP|TRUST|ESTATE|LP|LLP|LTD|ET AL|REVOCABLE|LIVING)\b\.?",
+        "",
+        str(raw_name),
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"[^A-Za-z\s\-]", " ", cleaned)
+    return " ".join(cleaned.split()).strip().title()
+
+
+def extract_valid_emails(text: str) -> list[str]:
+    if not text:
+        return []
+    raw_emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", str(text))
+    blocked_domains = (
+        "example.com", "test.com", "sentry.io", "wixpress.com",
+        "craigslist.org", "zillow.com", "rapidapi.com", "alterlab.io",
+        "firecrawl.dev", "supabase.co", "noreply", "no-reply", "domain.com",
+    )
+    valid = []
+    for email_addr in raw_emails:
+        e_lower = email_addr.lower().strip(".")
+        if any(bad in e_lower for bad in blocked_domains):
+            continue
+        if e_lower.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")):
+            continue
+        if e_lower not in valid:
+            valid.append(e_lower)
+    return valid
+
 
 def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = "") -> str:
-    """Fetches detailed person record from RapidAPI (/person_details_by_ID, with /search/byname fallback)."""
-    headers = {
-        "x-rapidapi-key": api_key,
-        "x-rapidapi-host": RAPIDAPI_HOST,
-    }
+    headers = {"x-rapidapi-key": api_key, "x-rapidapi-host": RAPIDAPI_HOST}
     try:
         clean_id = person_id.strip("/").split("/")[-1]
         if clean_id:
@@ -157,7 +340,7 @@ def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = 
                 f"https://{RAPIDAPI_HOST}/person_details_by_ID",
                 headers=headers,
                 params={"peo_id": clean_id},
-                timeout=15,
+                timeout=12,
             )
             if res.status_code == 200:
                 emails = extract_valid_emails(json.dumps(res.json()))
@@ -171,216 +354,131 @@ def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = 
                 f"https://{RAPIDAPI_HOST}/search/byname",
                 headers=headers,
                 params={"name": full_name, "page": "1"},
-                timeout=15,
+                timeout=12,
             )
             if res2.status_code == 200:
                 emails = extract_valid_emails(json.dumps(res2.json()))
                 if emails:
                     return emails[0]
     except Exception as e:
-        log_activity("DEBUG_ERROR", "RapidAPI Person Detail Exception", str(e)[:140])
+        log_activity("DEBUG_ERROR", "RapidAPI Detail Error", str(e)[:120])
     return ""
 
-BROWSER_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.5",
-}
 
-def _clean_owner_name(raw_name: str) -> str:
-    if not raw_name:
-        return ""
-    cleaned = re.sub(r"\b(LLC|INC|CORP|TRUST|ESTATE|LP|LLP|LTD|ET AL|REVOCABLE|LIVING)\b\.?", "", str(raw_name), flags=re.IGNORECASE)
-    cleaned = re.sub(r"[^A-Za-z\s\-]", " ", cleaned)
-    return " ".join(cleaned.split()).strip().title()
-
-def extract_valid_emails(text: str) -> list[str]:
-    if not text:
-        return []
-    raw_emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", str(text))
-    blocked_domains = (
-        "example.com", "test.com", "sentry.io", "wixpress.com",
-        "craigslist.org", "zillow.com", "rapidapi.com", "alterlab.io",
-        "firecrawl.dev", "supabase.co", "noreply", "no-reply", "domain.com"
-    )
-    valid = []
-    for email in raw_emails:
-        e_lower = email.lower().strip(".")
-        if any(bad in e_lower for bad in blocked_domains):
-            continue
-        if e_lower.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")):
-            continue
-        if e_lower not in valid:
-            valid.append(e_lower)
-    return valid
-
-def _lookup_via_apollo(full_name: str, city_state: str) -> str:
-    """Step 2 Backup #1: Apollo.io People Match by full name + Texas location."""
+def _lookup_via_apollo(full_name: str) -> str:
     if not APOLLO_API_KEY or not full_name or full_name.lower() == "property owner":
         return ""
     parts = full_name.strip().split()
     if len(parts) < 2:
         return ""
-    first_name, last_name = parts[0], parts[-1]
     try:
         res = requests.post(
             APOLLO_MATCH_URL,
-            headers={
-                "Content-Type": "application/json",
-                "Cache-Control": "no-cache",
-                "X-Api-Key": APOLLO_API_KEY,
-            },
+            headers={"Content-Type": "application/json", "Cache-Control": "no-cache", "X-Api-Key": APOLLO_API_KEY},
             json={
-                "first_name": first_name,
-                "last_name": last_name,
+                "first_name": parts[0],
+                "last_name": parts[-1],
                 "state": "Texas",
                 "country": "United States",
                 "reveal_personal_emails": True,
             },
-            timeout=20,
+            timeout=15,
         )
         if res.status_code == 200:
             person = res.json().get("person") or {}
-            email = (person.get("email") or "").strip().lower()
-            if "@" in email and "email_not_unlocked" not in email:
-                return email
+            email_val = (person.get("email") or "").strip().lower()
+            if "@" in email_val and "email_not_unlocked" not in email_val:
+                return email_val
             personal = person.get("personal_emails") or []
             if personal and "@" in str(personal[0]):
                 return str(personal[0]).strip().lower()
-        elif res.status_code == 429:
-            log_activity("DEBUG_ERROR", "Apollo Rate Limit (429)", "Skipping Apollo for now.")
-        else:
-            log_activity("DEBUG_ERROR", f"Apollo HTTP {res.status_code}", res.text[:140])
     except Exception as e:
-        log_activity("DEBUG_ERROR", "Apollo Exception", str(e)[:140])
+        log_activity("DEBUG_ERROR", "Apollo Error", str(e)[:120])
     return ""
 
+
 def _lookup_via_linkfinder_and_prospeo(full_name: str, city_state: str) -> str:
-    """Step 2 Backup #2: LinkFinder finds LinkedIn URL -> Prospeo extracts verified email."""
     if not full_name or full_name.lower() == "property owner":
         return ""
     linkedin_url = ""
-
     if LINKFINDER_API_KEY:
         try:
             lf_res = requests.post(
                 LINKFINDER_API_URL,
-                headers={
-                    "Authorization": f"Bearer {LINKFINDER_API_KEY}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "type": "lead_full_name_to_linkedin_url",
-                    "input_data": f"{full_name} {city_state}".strip(),
-                },
-                timeout=20,
+                headers={"Authorization": f"Bearer {LINKFINDER_API_KEY}", "Content-Type": "application/json"},
+                json={"type": "lead_full_name_to_linkedin_url", "input_data": f"{full_name} {city_state}".strip()},
+                timeout=15,
             )
             if lf_res.status_code == 200:
-                raw = json.dumps(lf_res.json())
-                li_match = re.search(r"https?://(?:www\.)?linkedin\.com/in/[A-Za-z0-9\-_%]+", raw)
+                li_match = re.search(r"https?://(?:www\.)?linkedin\.com/in/[A-Za-z0-9\-_%]+", json.dumps(lf_res.json()))
                 if li_match:
                     linkedin_url = li_match.group(0)
-        except Exception as e:
-            log_activity("DEBUG_ERROR", "LinkFinder Exception", str(e)[:140])
+        except Exception:
+            pass
 
     if PROSPEO_API_KEY:
         try:
-            payload = {"linkedin_url": linkedin_url} if linkedin_url else {
-                "full_name": full_name,
-                "company": "Texas",
-            }
+            payload = {"linkedin_url": linkedin_url} if linkedin_url else {"full_name": full_name, "company": "Texas"}
             endpoint = PROSPEO_LINKEDIN_URL if linkedin_url else PROSPEO_EMAIL_URL
             pr_res = requests.post(
                 endpoint,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-KEY": PROSPEO_API_KEY,
-                },
+                headers={"Content-Type": "application/json", "X-KEY": PROSPEO_API_KEY},
                 json=payload,
-                timeout=20,
+                timeout=15,
             )
             if pr_res.status_code == 200:
                 emails = extract_valid_emails(json.dumps(pr_res.json()))
                 if emails:
                     return emails[0]
-            else:
-                log_activity("DEBUG_ERROR", f"Prospeo HTTP {pr_res.status_code}", pr_res.text[:140])
-        except Exception as e:
-            log_activity("DEBUG_ERROR", "Prospeo Exception", str(e)[:140])
-
+        except Exception:
+            pass
     return ""
 
-def _lookup_via_gamalogic(full_name: str, domain_hint: str = "") -> str:
-    """Step 2 Backup #2B: Gamalogic email discovery & verification."""
+
+def _lookup_via_gamalogic(full_name: str) -> str:
     if not GAMALOGIC_API_KEY or not full_name or full_name.lower() == "property owner":
         return ""
     parts = full_name.strip().split()
     if len(parts) < 2:
         return ""
-    first_name, last_name = parts[0], parts[-1]
-    domains_to_try = [domain_hint] if domain_hint else ["gmail.com", "yahoo.com", "outlook.com"]
-
-    for dom in domains_to_try:
+    for dom in ["gmail.com", "yahoo.com", "outlook.com"]:
         try:
             res = requests.get(
                 GAMALOGIC_FIND_URL,
-                params={
-                    "apikey": GAMALOGIC_API_KEY,
-                    "firstname": first_name,
-                    "lastname": last_name,
-                    "domain": dom,
-                },
-                timeout=15,
+                params={"apikey": GAMALOGIC_API_KEY, "firstname": parts[0], "lastname": parts[-1], "domain": dom},
+                timeout=10,
             )
             if res.status_code == 200:
-                data = res.json()
-                records = data.get("gamalogic_emailid_vrfy") or [{}]
+                records = res.json().get("gamalogic_emailid_vrfy") or [{}]
                 status = str(records[0].get("message", "")).lower()
                 found_email = str(records[0].get("emailid", "")).strip().lower()
                 if "@" in found_email and status in ("valid", "catch all", "deliverable"):
                     return found_email
-        except Exception as e:
-            log_activity("DEBUG_ERROR", "Gamalogic Exception", str(e)[:120])
+        except Exception:
+            break  # Stop retrying domains if Gamalogic connection times out
     return ""
 
+
 def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
-    """Step 2 Backup #3: Context.dev contact/web lookup."""
     if not CONTEXT_API_KEY:
         return ""
     try:
         res = requests.post(
             CONTEXT_SEARCH_URL,
-            headers={
-                "Authorization": f"Bearer {CONTEXT_API_KEY}",
-                "x-api-key": CONTEXT_API_KEY,
-                "Content-Type": "application/json",
-            },
-            json={
-                "query": f"{full_name} {street} {city_state} email".strip(),
-                "limit": 5,
-            },
-            timeout=25,
+            headers={"Authorization": f"Bearer {CONTEXT_API_KEY}", "x-api-key": CONTEXT_API_KEY, "Content-Type": "application/json"},
+            json={"query": f"{full_name} {street} {city_state} email".strip(), "limit": 5},
+            timeout=15,
         )
         if res.status_code in (200, 201):
             emails = extract_valid_emails(json.dumps(res.json()))
             if emails:
                 return emails[0]
-        else:
-            log_activity("DEBUG_ERROR", "Context.dev HTTP Error", f"{res.status_code}: {res.text[:140]}")
-    except Exception as e:
-        print("Context.dev error:", e)
+    except Exception:
+        pass
     return ""
 
+
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
-    """
-    Step 2 Multi-Site Stack (Emails Only):
-    1. RapidAPI (/search/byaddress -> /person_details_by_ID) with 429 skip.
-    2. Context.dev + Gemini Address-to-Name resolver.
-    3. Apollo.io people match.
-    4. LinkFinder AI + Prospeo enrichment.
-    5. Gamalogic email discovery.
-    6. Context.dev direct email lookup.
-    """
     formatted_name = _clean_owner_name(owner_name)
     if not address:
         return "", formatted_name
@@ -388,76 +486,47 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
     clean_street = re.split(r"[,#]|\b(?:apt|unit|ste|suite|lot)\b", address, flags=re.IGNORECASE)[0].strip()
     citystatezip = city if "TX" in city.upper() else f"{city}, TX"
 
-    # 1. Primary: RapidAPI Key Pool (skips keys that already hit 429 this run)
+    # 1. RapidAPI Pool
     for idx, api_key in enumerate(list(RAPIDAPI_KEYS_LIST)):
         if api_key in EXHAUSTED_RAPIDAPI_KEYS:
             continue
         try:
-            time.sleep(1.5)
-            url = f"https://{RAPIDAPI_HOST}/search/byaddress"
-            headers = {
-                "x-rapidapi-key": api_key,
-                "x-rapidapi-host": RAPIDAPI_HOST,
-            }
-            params = {
-                "street": clean_street,
-                "citystatezip": citystatezip.strip(),
-            }
-            res = requests.get(url, headers=headers, params=params, timeout=15)
+            time.sleep(1.0)
+            res = requests.get(
+                f"https://{RAPIDAPI_HOST}/search/byaddress",
+                headers={"x-rapidapi-key": api_key, "x-rapidapi-host": RAPIDAPI_HOST},
+                params={"street": clean_street, "citystatezip": citystatezip.strip()},
+                timeout=12,
+            )
             if res.status_code == 429:
                 EXHAUSTED_RAPIDAPI_KEYS.add(api_key)
-                log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Quota Hit (429)", "Paused key for this run.")
                 continue
             if res.status_code == 200:
                 data = res.json()
-                people = data.get("PeopleDetails") or []
-                if not people and isinstance(data.get("Records"), list):
-                    people = data.get("Records")
-
+                people = data.get("PeopleDetails") or (data.get("Records") if isinstance(data.get("Records"), list) else [])
                 if people and isinstance(people, list):
-                    top_match = people[0]
-                    api_name = top_match.get("Name") or top_match.get("name") or formatted_name
-                    formatted_name = _clean_owner_name(api_name)
-
-                    direct_emails = extract_valid_emails(json.dumps(top_match))
-                    if direct_emails:
-                        return direct_emails[0], formatted_name
-
-                    person_id = (
-                        top_match.get("Person ID")
-                        or top_match.get("ID")
-                        or top_match.get("peo_id")
-                        or top_match.get("id")
-                        or top_match.get("Link")
-                    )
-                    if person_id:
-                        detail_email = _fetch_rapidapi_person_email(str(person_id), api_key, formatted_name)
-                        if detail_email:
-                            return detail_email, formatted_name
-                    log_activity("DEBUG_INFO", f"RapidAPI Matched {formatted_name} (No Email)", "Trying Apollo/Prospeo/Gamalogic...")
-                else:
-                    log_activity("DEBUG_INFO", f"RapidAPI 200 Empty for {clean_street}", str(data)[:140])
+                    top = people[0]
+                    formatted_name = _clean_owner_name(top.get("Name") or top.get("name") or formatted_name)
+                    direct = extract_valid_emails(json.dumps(top))
+                    if direct:
+                        return direct[0], formatted_name
+                    pid = top.get("Person ID") or top.get("ID") or top.get("peo_id") or top.get("id") or top.get("Link")
+                    if pid:
+                        detail_em = _fetch_rapidapi_person_email(str(pid), api_key, formatted_name)
+                        if detail_em:
+                            return detail_em, formatted_name
                 break
-            else:
-                log_activity("DEBUG_ERROR", f"RapidAPI HTTP {res.status_code}", res.text[:140])
-        except Exception as e:
-            log_activity("DEBUG_ERROR", f"RapidAPI Key #{idx+1} Exception", str(e)[:140])
+        except Exception:
+            pass
 
-    # 1B. Resolve Owner Name via Context.dev + Gemini if still missing
+    # 2. Resolve Owner Name via Context.dev + Gemini if still missing
     if not formatted_name and CONTEXT_API_KEY:
         try:
             name_res = requests.post(
                 CONTEXT_SEARCH_URL,
-                headers={
-                    "Authorization": f"Bearer {CONTEXT_API_KEY}",
-                    "x-api-key": CONTEXT_API_KEY,
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "query": f'"{clean_street}" "{citystatezip.strip()}" property owner OR resident',
-                    "limit": 3,
-                },
-                timeout=20,
+                headers={"Authorization": f"Bearer {CONTEXT_API_KEY}", "x-api-key": CONTEXT_API_KEY, "Content-Type": "application/json"},
+                json={"query": f'"{clean_street}" "{citystatezip.strip()}" property owner OR resident', "limit": 3},
+                timeout=15,
             )
             if name_res.status_code == 200:
                 raw_txt = json.dumps(name_res.json())
@@ -465,200 +534,144 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                 if direct_em:
                     return direct_em[0], "Property Owner"
                 extracted_name = ask_gemini(
+
+                extracted_name = ask_gemini(
                     f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {citystatezip} from this text, or return "NONE": {raw_txt[:1500]}'
                 )
                 if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
                     formatted_name = _clean_owner_name(extracted_name)
-                    log_activity("DEBUG_INFO", f"Resolved Owner Name for {clean_street}", f"Owner: {formatted_name} -> Checking Apollo/Prospeo/Gamalogic...")
-        except Exception as e:
-            log_activity("DEBUG_ERROR", "Address-to-Name Lookup Error", str(e)[:140])
+        except Exception:
+            pass
 
-    # 2. Backup #1: Apollo.io
-    apollo_email = _lookup_via_apollo(formatted_name, citystatezip.strip())
-    if apollo_email:
-        return apollo_email, formatted_name
-
-    # 3. Backup #2: LinkFinder AI + Prospeo
-    prospeo_email = _lookup_via_linkfinder_and_prospeo(formatted_name, citystatezip.strip())
-    if prospeo_email:
-        return prospeo_email, formatted_name
-
-    # 4. Backup #3: Gamalogic Email Discovery
-    gamalogic_email = _lookup_via_gamalogic(formatted_name)
-    if gamalogic_email:
-        return gamalogic_email, formatted_name
-
-    # 5. Backup #4: Context.dev
-    context_email = _lookup_via_context(formatted_name, clean_street, citystatezip.strip())
-    if context_email:
-        return context_email, formatted_name
+    # 3. Enrichment Fallbacks
+    for fn in (
+        lambda: _lookup_via_apollo(formatted_name),
+        lambda: _lookup_via_linkfinder_and_prospeo(formatted_name, citystatezip.strip()),
+        lambda: _lookup_via_gamalogic(formatted_name),
+        lambda: _lookup_via_context(formatted_name, clean_street, citystatezip.strip()),
+    ):
+        found = fn()
+        if found:
+            return found, formatted_name
 
     return "", formatted_name
 
 
+# ==============================================================================
+# 4. TEXAS PROPERTY DISCOVERY (HOMEHARVEST + FIRECRAWL + CRAIGSLIST)
+# ==============================================================================
 def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
-    """
-    Step 1 House Discovery:
-    1. Primary: HomeHarvest (free Realtor.com listings) prioritized by motivated-seller keywords.
-    2. Backup: Firecrawl v2 Structured JSON Extraction (if FIRECRAWL_API_KEY is set).
-    """
     city_only = city_state.split(",")[0].strip()
     city_slug = city_only.lower().replace(" ", "-")
     target_url = f"{ZILLOW_BASE}/{city_slug}-tx/fsbo/"
-    listings = []
-
     motivated_keywords = [
         "fsbo", "for sale by owner", "as-is", "as is", "investor",
         "handyman", "tlc", "fixer", "motivated", "cash only",
         "needs work", "estate", "probate", "vacant", "below market",
-        "price reduced", "must sell", "distressed"
+        "price reduced", "must sell", "distressed",
     ]
 
     def _safe_str(val) -> str:
-        if val is None or pd.isna(val):
-            return ""
-        return str(val).strip()
+        return "" if (val is None or pd.isna(val)) else str(val).strip()
 
-    # 1A. Primary: HomeHarvest (Free + Motivated Seller Filter)
     try:
-        df = scrape_property(
-            location=city_state,
-            listing_type="for_sale",
-            past_days=14,
-        )
+        df = scrape_property(location=city_state, listing_type="for_sale", past_days=14)
         if df is not None and not df.empty:
-            motivated_hits = []
-            regular_hits = []
-
+            motivated_hits, regular_hits = [], []
             for _, row in df.iterrows():
                 street_raw = _safe_str(row.get("street")) or _safe_str(row.get("full_street_line"))
                 if len(street_raw) < 5:
                     continue
-
                 desc_text = _safe_str(row.get("text")).lower()
                 matched_kw = [kw for kw in motivated_keywords if kw in desc_text]
                 raw_price = row.get("list_price")
-                clean_price = 0 if (raw_price is None or pd.isna(raw_price)) else raw_price
-
                 item = {
                     "addressStreet": street_raw,
                     "addressCity": _safe_str(row.get("city")) or city_only,
                     "addressZipcode": _safe_str(row.get("zip_code")),
-                    "price": clean_price,
+                    "price": 0 if (raw_price is None or pd.isna(raw_price)) else raw_price,
                     "statusText": (
                         f"Motivated ({', '.join(matched_kw[:3])}): {desc_text[:120]}"
-                        if matched_kw
-                        else f"Active TX For-Sale: {desc_text[:120]}"
+                        if matched_kw else f"Active TX For-Sale: {desc_text[:120]}"
                     ),
                 }
-
-                if matched_kw:
-                    motivated_hits.append(item)
-                else:
-                    regular_hits.append(item)
+                (motivated_hits if matched_kw else regular_hits).append(item)
 
             listings = (motivated_hits + regular_hits)[:10]
             if listings:
-                source_label = (
-                    f"HomeHarvest ({len(motivated_hits)} Motivated)"
-                    if motivated_hits
-                    else "HomeHarvest"
-                )
-                return listings, source_label
+                label = f"HomeHarvest ({len(motivated_hits)} Motivated)" if motivated_hits else "HomeHarvest"
+                return listings, label
     except Exception as e:
-        log_activity("DEBUG_ERROR", "HomeHarvest Exception", str(e)[:140])
+        log_activity("DEBUG_ERROR", "HomeHarvest Error", str(e)[:120])
 
-    # 1B. Backup: Firecrawl v2 Structured JSON Extraction
     if FIRECRAWL_API_KEY:
         try:
             fc_res = requests.post(
                 FIRECRAWL_SCRAPE_URL,
-                headers={
-                    "Authorization": f"Bearer {FIRECRAWL_API_KEY}",
-                    "Content-Type": "application/json",
-                },
+                headers={"Authorization": f"Bearer {FIRECRAWL_API_KEY}", "Content-Type": "application/json"},
                 json={
                     "url": target_url,
-                    "formats": [
-                        {
-                            "type": "json",
-                            "prompt": "Extract all For Sale By Owner (FSBO) houses listed on this page with their street address, city, zip code, and numeric asking price.",
-                            "schema": {
-                                "type": "object",
-                                "properties": {
-                                    "listings": {
-                                        "type": "array",
-                                        "items": {
-                                            "type": "object",
-                                            "properties": {
-                                                "street": {"type": "string"},
-                                                "city": {"type": "string"},
-                                                "zip": {"type": "string"},
-                                                "price": {"type": "number"},
-                                            },
-                                            "required": ["street"],
+                    "formats": [{
+                        "type": "json",
+                        "prompt": "Extract all For Sale By Owner (FSBO) houses listed on this page with their street address, city, zip code, and numeric asking price.",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "listings": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "street": {"type": "string"},
+                                            "city": {"type": "string"},
+                                            "zip": {"type": "string"},
+                                            "price": {"type": "number"},
                                         },
-                                    }
-                                },
-                                "required": ["listings"],
+                                        "required": ["street"],
+                                    },
+                                }
                             },
-                        }
-                    ],
+                            "required": ["listings"],
+                        },
+                    }],
                 },
-                timeout=90,
+                timeout=60,
             )
             if fc_res.status_code == 200:
-                payload = fc_res.json().get("data", {})
-                extracted = payload.get("json", {}).get("listings", [])
-                for item in extracted[:6]:
-                    street_raw = str(item.get("street") or "").strip()
-                    if len(street_raw) >= 5:
-                        listings.append({
-                            "addressStreet": street_raw,
-                            "addressCity": str(item.get("city") or city_only).strip(),
-                            "addressZipcode": str(item.get("zip") or "").strip(),
-                            "price": item.get("price") or 0,
-                            "statusText": "Zillow FSBO (Firecrawl JSON)",
-                        })
+                extracted = fc_res.json().get("data", {}).get("json", {}).get("listings", [])
+                listings = [
+                    {
+                        "addressStreet": str(it.get("street") or "").strip(),
+                        "addressCity": str(it.get("city") or city_only).strip(),
+                        "addressZipcode": str(it.get("zip") or "").strip(),
+                        "price": it.get("price") or 0,
+                        "statusText": "Zillow FSBO (Firecrawl JSON)",
+                    }
+                    for it in extracted[:6] if len(str(it.get("street") or "").strip()) >= 5
+                ]
                 if listings:
                     return listings, "Firecrawl FSBO"
-            else:
-                log_activity("DEBUG_ERROR", "Firecrawl HTTP Error", f"{fc_res.status_code}: {fc_res.text[:140]}")
         except Exception as e:
-            log_activity("DEBUG_ERROR", "Firecrawl Exception", str(e)[:140])
+            log_activity("DEBUG_ERROR", "Firecrawl Error", str(e)[:120])
 
     return [], "None"
 
-
 def fetch_tx_for_sale_and_skip_trace(limit=10):
-    """
-    Step 1: HomeHarvest / Firecrawl finds TX FSBO or For-Sale addresses.
-    Step 2: RapidAPI skip-traces each address for the homeowner's direct email.
-    """
     enriched_leads = []
     target_cities = [
-        "Houston, TX",
-        "Dallas, TX",
-        "San Antonio, TX",
-        "Austin, TX",
-        "Fort Worth, TX",
-        "Plano, TX",
-        "Arlington, TX",
+        "Houston, TX", "Dallas, TX", "San Antonio, TX",
+        "Austin, TX", "Fort Worth, TX", "Plano, TX", "Arlington, TX",
     ]
     random.shuffle(target_cities)
 
-    listings = []
-    source_name = "None"
-    city_state = target_cities[0]
-
+    listings, source_name, city_state = [], "None", target_cities[0]
     for candidate_city in target_cities[:3]:
         city_state = candidate_city
         listings, source_name = _fetch_listings_step1(city_state)
         if listings:
             break
 
-    log_activity("DEBUG_INFO", f"Step 1 ({source_name}): {len(listings)} properties in {city_state}", "Running RapidAPI skip-trace...")
-
+    log_activity("DEBUG_INFO", f"Step 1 ({source_name}): {len(listings)} properties in {city_state}", "Running skip-trace...")
     if not listings:
         return []
 
@@ -670,7 +683,7 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
         zip_code = str(prop.get("addressZipcode") or prop.get("zip") or "").strip()
         list_price = prop.get("price") or 0
 
-        if not street or len(street) < 5:
+        if len(street) < 5:
             continue
 
         city_zip = f"{city_val}, TX {zip_code}".strip()
@@ -682,47 +695,38 @@ def fetch_tx_for_sale_and_skip_trace(limit=10):
                 "list_price": list_price,
                 "owner_name": resolved_name or "Property Owner",
                 "owner_email": owner_email,
-                "source": f"{source_name} + RapidAPI",
+                "source": f"{source_name} + SkipTrace",
                 "notes": str(prop.get("statusText") or "Active TX FSBO")[:200],
             })
-        time.sleep(0.5)
+        time.sleep(0.4)
 
     return enriched_leads
 
+
 def fetch_craigslist_fsbo():
-    """
-    Combines Free Craigslist TX FSBO + Apify Zillow/Realtor TX Listings + Skip-Tracing
-    and returns (fsbo_items, len(fsbo_items)) in the exact string format Gemini expects.
-    """
     tx_cities = [
-        ("houston", "Houston, TX"),
-        ("dallas", "Dallas, TX"),
-        ("austin", "Austin, TX"),
-        ("sanantonio", "San Antonio, TX"),
-        ("fortworth", "Fort Worth, TX"),
-        ("elpaso", "El Paso, TX"),
-        ("mcallen", "McAllen, TX"),
-        ("waco", "Waco, TX"),
-        ("corpuschristi", "Corpus Christi, TX"),
-        ("lubbock", "Lubbock, TX"),
+        ("houston", "Houston, TX"), ("dallas", "Dallas, TX"),
+        ("austin", "Austin, TX"), ("sanantonio", "San Antonio, TX"),
+        ("fortworth", "Fort Worth, TX"), ("elpaso", "El Paso, TX"),
+        ("mcallen", "McAllen, TX"), ("waco", "Waco, TX"),
+        ("corpuschristi", "Corpus Christi, TX"), ("lubbock", "Lubbock, TX"),
     ]
     random.shuffle(tx_cities)
     fsbo_items = []
     agent_red_flags = [
         "realtor", "brokerage", "mls#", "trec", "licensed agent",
-        "century 21", "keller williams", "re/max", "exp realty"
+        "century 21", "keller williams", "re/max", "exp realty",
     ]
 
-    # 1. Free Craigslist TX FSBO RSS + Skip-Trace
-    for subdomain, city_label in tx_cities[:6]:
+    for subdomain, city_label in tx_cities[:5]:
         try:
             rss_url = f"https://{subdomain}.craigslist.org/search/reo?format=rss&purveyor=owner"
-            res = requests.get(rss_url, headers=BROWSER_HEADERS, timeout=12)
+            res = requests.get(rss_url, headers=BROWSER_HEADERS, timeout=10)
             if res.status_code != 200:
                 continue
             root = ET.fromstring(res.text)
             items = [el for el in root.iter() if el.tag.endswith("item")]
-            for item in items[:20]:
+            for item in items[:15]:
                 title = next((c.text or "" for c in item if c.tag.endswith("title")), "")
                 link = next((c.text or "" for c in item if c.tag.endswith("link")), "")
                 desc = next((c.text or "" for c in item if c.tag.endswith("description")), "")
@@ -757,10 +761,9 @@ def fetch_craigslist_fsbo():
                     fsbo_items.append(
                         f"City: {city_label} | Owner: {resolved_owner} | Title: {title} | URL: {link} | Detected Owner Email: {emails[0]} | Notes: {desc[:250]}"
                     )
-        except Exception as e:
-            print(f"FSBO RSS error ({subdomain}):", e)
+        except Exception:
+            pass
 
-    # 2. Apify Zillow FSBO + Realtor.com + RapidAPI/Apify Skip-Trace Pipeline
     if len(fsbo_items) < 10:
         try:
             api_leads = fetch_tx_for_sale_and_skip_trace(limit=10)
@@ -769,9 +772,10 @@ def fetch_craigslist_fsbo():
                     f"City: {lead['city']} | Owner: {lead['owner_name']} | Title: {lead['address']} (${lead['list_price']}) | URL: {lead['source']} | Detected Owner Email: {lead['owner_email']} | Notes: {lead['notes']}"
                 )
         except Exception as e:
-            log_activity("DEBUG_ERROR", "Apify Pipeline Bridge Error", str(e))
+            log_activity("DEBUG_ERROR", "TX Pipeline Error", str(e)[:140])
 
     return fsbo_items, len(fsbo_items)
+
 
 def build_satellite_url(lon, lat):
     delta = 0.00045
@@ -785,17 +789,16 @@ def get_property_photo(address, city):
         geo = requests.get(
             f"{NOMINATIM_BASE}?q={q}&format=json&limit=1",
             headers={"User-Agent": "TXDealBot/1.0"},
-            timeout=10
+            timeout=8,
         ).json()
         if geo:
             return build_satellite_url(float(geo[0]["lon"]), float(geo[0]["lat"]))
-    except Exception as e:
-        print("Geocode fallback:", e)
+    except Exception:
+        pass
     return build_satellite_url(-95.3698, 29.7604)
 
 
 def cleanup_stale_leads():
-    """Marks unreturned leads older than 30 days as Expired so they don't clog the queue."""
     try:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         stale = supabase.table("leads").select("id").in_(
@@ -804,7 +807,7 @@ def cleanup_stale_leads():
         for s in stale:
             supabase.table("leads").update({"status": "Expired / Off-Market"}).eq("id", s["id"]).execute()
         if stale:
-            log_activity("CLEANUP", f"Archived {len(stale)} Stale Leads (>30 Days)", "Filtered out old listings to keep pipeline fresh.")
+            log_activity("CLEANUP", f"Archived {len(stale)} Stale Leads (>30 Days)", "Filtered out old listings.")
     except Exception as e:
         print("Cleanup error:", e)
 
@@ -822,17 +825,16 @@ def process_manual_queue():
                     page_emails = extract_valid_emails(page_res.text)
                     pre_detected.extend([e for e in page_emails if e not in pre_detected])
                     crawled_snippet = re.sub(r"<[^>]+>", " ", page_res.text)[:1200]
-            except Exception as e:
-                print("Manual URL crawl error:", e)
+            except Exception:
+                pass
 
         hint_email = (item.get("owner_email") or (pre_detected[0] if pre_detected else "")).strip()
-
         prompt = f"""
         Analyze this Texas real estate address, listing URL, or pasted deal notes: "{raw_input}"
         Crawled page details (if URL): "{crawled_snippet}"
         Pre-detected email (if any): "{hint_email}"
-        Estimate realistic After-Repair Value (ARV) in USD, calculate a wholesale cash offer 
-        using (ARV * 0.70) - 25000 repairs - 10000 assignment fee, rate deal potential 1-10, 
+        Estimate realistic After-Repair Value (ARV) in USD, calculate a wholesale cash offer
+        using (ARV * 0.70) - 25000 repairs - 10000 assignment fee, rate deal potential 1-10,
         extract the homeowner's email address if present, and write a polite, short cold email asking if they would consider an as-is cash offer.
         STRICT RULES:
         - Position {SENDER_SHORT_NAME} transparently as a direct Texas real estate investor/acquisition specialist buying as-is for cash (with zero realtor commissions).
@@ -855,7 +857,6 @@ def process_manual_queue():
                 data["owner_name"] = sk_name
 
         next_status = "Ready to Email" if "@" in final_email else "Analyzed (Manual)"
-
         supabase.table("leads").update({
             "address": data["address"],
             "city": data["city"],
@@ -866,28 +867,22 @@ def process_manual_queue():
             "deal_score": data.get("deal_score", 8),
             "ai_email_draft": data["ai_email_draft"],
             "image_url": photo,
-            "status": next_status
+            "status": next_status,
         }).eq("id", item["id"]).execute()
 
-        log_activity(
-            "MANUAL_SCAN",
-            f"Analyzed {data['address']}",
-            f"Email: {final_email or 'None'} | Offer: ${data['offer_price']}"
-        )
-
+        log_activity("MANUAL_SCAN", f"Analyzed {data['address']}", f"Email: {final_email or 'None'} | Offer: ${data['offer_price']}")
 
 def fetch_and_email_texas_deals():
-    """Combines Live TX FSBO listings + Skip-Traced For-Sale Properties to bring in real homeowner emails daily."""
     try:
         fsbo_items, _ = fetch_craigslist_fsbo()
     except Exception as e:
-        log_activity("SCAN_ERROR", "Craigslist FSBO fetch failed", str(e))
+        log_activity("SCAN_ERROR", "Craigslist FSBO fetch failed", str(e)[:140])
         fsbo_items = []
 
     try:
         for_sale_items = fetch_tx_for_sale_and_skip_trace(limit=20)
     except Exception as e:
-        log_activity("SCAN_ERROR", "HomeHarvest + SkipTrace fetch failed", str(e))
+        log_activity("SCAN_ERROR", "HomeHarvest + SkipTrace fetch failed", str(e)[:140])
         for_sale_items = []
 
     combined_sources = []
@@ -932,13 +927,12 @@ def fetch_and_email_texas_deals():
     """
 
     raw_response = ask_gemini(prompt)
-
     if isinstance(raw_response, str):
         cleaned_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_response.strip())
         try:
             deals = json.loads(cleaned_json)
         except json.JSONDecodeError as e:
-            log_activity("AI_PARSE_ERROR", "Failed to parse Gemini JSON output", str(e))
+            log_activity("AI_PARSE_ERROR", "Failed to parse Gemini JSON output", str(e)[:140])
             return
     else:
         deals = raw_response
@@ -958,8 +952,7 @@ def fetch_and_email_texas_deals():
         clean_addr = str(d.get("address") or "").strip()
         city = str(d.get("city") or "Texas").strip()
 
-        has_valid_email = bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", caught_email))
-        if not has_valid_email:
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", caught_email):
             continue
 
         try:
@@ -973,10 +966,7 @@ def fetch_and_email_texas_deals():
                 estimated_arv = 0.0
 
             offer_price = max(0.0, round((estimated_arv * 0.70) - 35000, 2)) if estimated_arv > 0 else 0.0
-
-            email_draft = str(d.get("ai_email_draft") or "").strip()
-            email_draft = forbidden_pattern.sub("reach out", email_draft)
-
+            email_draft = forbidden_pattern.sub("reach out", str(d.get("ai_email_draft") or "").strip())
             photo = get_property_photo(clean_addr, city)
 
             supabase.table("leads").insert({
@@ -990,42 +980,34 @@ def fetch_and_email_texas_deals():
                 "ai_email_draft": email_draft,
                 "image_url": photo,
                 "status": "Ready to Email",
-                "followup_stage": 0
+                "followup_stage": 0,
             }).execute()
             added += 1
-
         except Exception as e:
-            log_activity("DB_INSERT_ERROR", f"Failed processing lead {clean_addr}", str(e))
+            log_activity("DB_INSERT_ERROR", f"Failed processing lead {clean_addr}", str(e)[:140])
             continue
 
     if added > 0:
-        log_activity(
-            "NEW_DEAL",
-            f"Caught {added} New TX Property Owners (For-Sale + FSBO)",
-            "Queued verified homeowner emails for daily outreach."
-        )
+        log_activity("NEW_DEAL", f"Caught {added} New TX Property Owners", "Queued verified homeowner emails for outreach.")
 
 
+# ==============================================================================
+# 5. CASH BUYERS, CONTRACTS & INBOX AUTOMATION
+# ==============================================================================
 def populate_texas_cash_buyers():
-    """Maintains your existing working buyer pool."""
     try:
         existing = supabase.table("cash_buyers").select("id").execute().data
         if len(existing) >= 8:
             return
         tx_queries = [
             '"we buy houses" "cash buyer" Texas "@gmail.com"',
-            '"real estate investor" "cash buyer" Houston Dallas Austin "@gmail.com"'
+            '"real estate investor" "cash buyer" Houston Dallas Austin "@gmail.com"',
         ]
         for q in tx_queries:
-            res = requests.get(
-                f"https://duckduckgo.com{urllib.parse.quote(q)}",
-                headers=BROWSER_HEADERS,
-                timeout=12
-            )
+            res = requests.get(f"https://duckduckgo.com{urllib.parse.quote(q)}", headers=BROWSER_HEADERS, timeout=10)
             if res.status_code != 200:
                 continue
-            emails = extract_valid_emails(res.text)
-            for em in emails[:5]:
+            for em in extract_valid_emails(res.text)[:5]:
                 dup = supabase.table("cash_buyers").select("id").eq("buyer_email", em).execute().data
                 if not dup:
                     supabase.table("cash_buyers").insert({
@@ -1033,14 +1015,13 @@ def populate_texas_cash_buyers():
                         "buyer_email": em,
                         "target_city": "Texas",
                         "max_budget": 350000,
-                        "reputation_score": 85
+                        "reputation_score": 85,
                     }).execute()
-    except Exception as e:
-        print("Buyer populate error:", e)
+    except Exception:
+        pass
 
 
 def generate_seller_contract_pdf(lead):
-    """Creates a downloadable Texas Residential Purchase Agreement PDF (with TX Property Code 5.0205 disclosure)."""
     offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
     today_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
     pdf_path = f"/tmp/Seller_Purchase_Agreement_{lead['id']}.pdf"
@@ -1074,7 +1055,7 @@ def generate_seller_contract_pdf(lead):
         f"Seller Printed Name: {lead.get('owner_name', 'Property Owner')}",
         "",
         f"Buyer Signature:  /s/ {BUYER_LEGAL_NAME}    Date: {today_str}",
-        f"Buyer Printed Name: {BUYER_LEGAL_NAME}"
+        f"Buyer Printed Name: {BUYER_LEGAL_NAME}",
     ]
     for line in lines:
         pdf.cell(0, 7, line, ln=True)
@@ -1084,7 +1065,6 @@ def generate_seller_contract_pdf(lead):
 
 
 def generate_buyer_assignment_pdf(lead, buyer_name="Cash Buyer / Assignee"):
-    """Creates a downloadable Texas Assignment of Real Estate Purchase Contract PDF with non-circumvention."""
     offer_price = int(float(lead.get("offer_price") or 100000))
     assignment_fee = 10000
     total_buyer_price = offer_price + assignment_fee
@@ -1105,6 +1085,27 @@ def generate_buyer_assignment_pdf(lead, buyer_name="Cash Buyer / Assignee"):
         f"3. UNDERLYING CONTRACT: Purchase Agreement dated {today_str} between Assignor and",
         f"   {lead.get('owner_name', 'Property Owner')} ('Seller') for {lead['address']}, {lead['city']}, TX.",
         f"4. ASSIGNMENT CONSIDERATION: Assignee agrees to pay a total wholesale price of",
+def generate_buyer_assignment_pdf(lead, buyer_name="Cash Buyer / Assignee"):
+    offer_price = int(float(lead.get("offer_price") or 100000))
+    assignment_fee = 10000
+    total_buyer_price = offer_price + assignment_fee
+    today_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
+    pdf_path = f"/tmp/Buyer_Assignment_Agreement_{lead['id']}.pdf"
+
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(0, 10, "TEXAS ASSIGNMENT OF REAL ESTATE PURCHASE CONTRACT", ln=True, align="C")
+    pdf.ln(4)
+
+    pdf.set_font("Helvetica", "", 10)
+    lines = [
+        f"Date: {today_str}",
+        f"1. ASSIGNOR: {BUYER_LEGAL_NAME} ('Assignor')",
+        f"2. ASSIGNEE: {buyer_name} ('Assignee / End Cash Buyer')",
+        f"3. UNDERLYING CONTRACT: Purchase Agreement dated {today_str} between Assignor and",
+        f"   {lead.get('owner_name', 'Property Owner')} ('Seller') for {lead['address']}, {lead['city']}, TX.",
+        "4. ASSIGNMENT CONSIDERATION: Assignee agrees to pay a total wholesale price of",
         f"   ${total_buyer_price:,} USD (comprising ${offer_price:,} contract price + ${assignment_fee:,} assignment fee).",
         "5. NON-REFUNDABLE EARNEST MONEY: Assignee shall deposit $3,000 non-refundable earnest money",
         "   with the designated Texas Title Company within 24 hours of signing.",
@@ -1117,7 +1118,7 @@ def generate_buyer_assignment_pdf(lead, buyer_name="Cash Buyer / Assignee"):
         f"Assignor Signature: /s/ {BUYER_LEGAL_NAME}    Date: {today_str}",
         "",
         "Assignee Signature: ___________________________    Date: _______________",
-        f"Assignee Printed Name: {buyer_name}"
+        f"Assignee Printed Name: {buyer_name}",
     ]
     for line in lines:
         pdf.cell(0, 7, line, ln=True)
@@ -1127,7 +1128,6 @@ def generate_buyer_assignment_pdf(lead, buyer_name="Cash Buyer / Assignee"):
 
 
 def sync_downloadable_contracts_to_db():
-    """Generates Base64 PDFs for Seller & Buyer contracts and saves them in Supabase."""
     leads = supabase.table("leads").select("*").not_.in_("status", ["Pending AI Review", "Expired / Off-Market"]).execute().data
     for lead in leads:
         if lead.get("seller_pdf_b64") and lead.get("buyer_pdf_b64"):
@@ -1141,167 +1141,13 @@ def sync_downloadable_contracts_to_db():
 
             supabase.table("leads").update({
                 "seller_pdf_b64": s_b64,
-                "buyer_pdf_b64": b_b64
+                "buyer_pdf_b64": b_b64,
             }).eq("id", lead["id"]).execute()
         except Exception as e:
             print(f"Contract sync error for lead {lead.get('id')}:", e)
 
 
-def send_cold_email(to_email, subject, body, pdf_path=None, pdf_name=None):
-    if not GMAIL_USER or not GMAIL_PASS or not to_email or "@" not in to_email:
-        return False
-    if any(x in to_email.lower() for x in ["example.com", "test.com", "none", "unknown"]):
-        return False
-    try:
-        msg = MIMEMultipart()
-        msg["Subject"] = subject
-        msg["From"] = f"{BUYER_LEGAL_NAME} - Texas Cash Acquisitions <{GMAIL_USER}>"
-        msg["To"] = to_email
-        msg.attach(MIMEText(body, "plain"))
-
-        if pdf_path and os.path.exists(pdf_path):
-            with open(pdf_path, "rb") as f:
-                part = MIMEApplication(f.read(), Name=pdf_name or "Contract.pdf")
-                part["Content-Disposition"] = f'attachment; filename="{pdf_name or "Contract.pdf"}"'
-                msg.attach(part)
-
-        with smtplib.SMTP_SSL(SMTP_HOST, 465) as server:
-            server.login(GMAIL_USER, GMAIL_PASS)
-            server.send_message(msg)
-        return True
-    except Exception as e:
-        print(f"Email failed for {to_email}: {e}")
-        return False
-
-
-
-def get_todays_sent_count(event_types=None):
-    """Counts outbound emails sent in the last 24 hours for the given event types."""
-    if event_types is None:
-        event_types = ["OUTBOUND_EMAIL", "FOLLOWUP_EMAIL"]
-    try:
-        since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
-        logs = supabase.table("activity_logs").select("id").in_(
-            "event_type", event_types
-        ).gte("created_at", since).execute().data
-        return len(logs)
-    except Exception:
-        return 0
-
-def process_outbound_queue():
-    """Sends initial cash offer emails to verified property owners up to the 25/day limit."""
-    sent_today = get_todays_sent_count()
-    remaining = max(0, DAILY_EMAIL_LIMIT - sent_today)
-    if remaining == 0:
-        log_activity("RATE_LIMIT", "Daily 25-Email Limit Reached", "Paused outbound queue for 24h to protect inbox reputation.")
-        return
-
-    ready = supabase.table("leads").select("*").eq("status", "Ready to Email").limit(remaining).execute().data
-    for lead in ready:
-        to_email = (lead.get("owner_email") or "").strip()
-        if "@" not in to_email:
-            continue
-
-        subject = f"Cash Offer Inquiry for {lead['address']} ({lead['city']})"
-        draft = lead.get("ai_email_draft") or (
-            f"Hi {lead.get('owner_name', 'there')},\n\n"
-            f"I am a direct Texas real estate investor looking to buy another property in {lead['city']}. "
-            f"Would you consider a fair, as-is cash offer of ${int(float(lead.get('offer_price') or 100000)):,} for {lead['address']} "
-            f"with zero realtor fees and all closing costs covered by us?\n\n"
-            f"Please feel free to reply directly to this email if you are open to seeing the numbers.\n\n"
-            f"Best regards,\n{SENDER_SHORT_NAME}"
-        )
-
-        if send_cold_email(to_email, subject, draft):
-            now_iso = datetime.now(timezone.utc).isoformat()
-            supabase.table("leads").update({
-                "status": "Emailed (In Progress)",
-                "followup_stage": 1,
-                "last_contacted_at": now_iso
-            }).eq("id", lead["id"]).execute()
-            log_activity("OUTBOUND_EMAIL", f"Initial Offer Sent to {lead['owner_name']}", f"{lead['address']} -> {to_email}")
-            time.sleep(random.uniform(4, 9))
-
-
-def send_follow_up_emails():
-    """Sends trust-building Day 3, Day 7, and Day 14 follow-ups to silent owners within the 25/day cap."""
-    sent_today = get_todays_sent_count()
-    remaining = max(0, DAILY_EMAIL_LIMIT - sent_today)
-    if remaining == 0:
-        return
-
-    now = datetime.now(timezone.utc)
-    active_leads = supabase.table("leads").select("*").in_(
-        "status", ["Emailed (In Progress)", "Followed Up"]
-    ).execute().data
-
-    sent_now = 0
-    for lead in active_leads:
-        if sent_now >= remaining:
-            break
-
-        stage = int(lead.get("followup_stage") or 1)
-        if stage >= 4:
-            continue
-
-        last_str = lead.get("last_contacted_at") or lead.get("created_at")
-        if not last_str:
-            continue
-
-        try:
-            last_dt = datetime.fromisoformat(last_str.replace("Z", "+00:00"))
-        except Exception:
-            continue
-
-        days_since = (now - last_dt).days
-        offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
-        owner_name = lead.get("owner_name", "there")
-        address = lead.get("address", "your property")
-
-        subject = ""
-        body = ""
-        if stage == 1 and days_since >= 3:
-            subject = f"Re: Cash Offer Inquiry for {address}"
-            body = (
-                f"Hi {owner_name},\n\n"
-                f"Just following up on my note from a few days ago regarding {address}. "
-                f"To be completely transparent about how we work: I am a direct Texas investor/acquisition specialist. "
-                f"We buy properties strictly AS-IS (you don't need to clean, repair, or pay any realtor commissions), "
-                f"and we close through an established Texas title company in 14 days.\n\n"
-                f"Even if our {offer_amt} estimate isn't quite what you had in mind, reply back with a number that works for you.\n\n"
-                f"Best,\n{SENDER_SHORT_NAME}"
-            )
-        elif stage == 2 and days_since >= 4:
-            subject = f"Quick question about {address}"
-            body = (
-                f"Hi {owner_name},\n\n"
-                f"I wanted to check in one more time on {address}. Many homeowners we work with in Texas appreciate "
-                f"avoiding months of showings, inspection repairs, and 6% agent fees.\n\n"
-                f"If you would like me to email over a simple 1-page Texas Purchase Agreement for {offer_amt} just so you can review "
-                f"the terms with zero obligation, simply reply 'Yes' to this email.\n\n"
-                f"Warm regards,\n{BUYER_LEGAL_NAME}\nTexas Cash Acquisitions"
-            )
-        elif stage == 3 and days_since >= 7:
-            subject = f"Closing my file for {address}"
-            body = (
-                f"Hi {owner_name},\n\n"
-                f"Since I haven't heard back, I'll assume now isn't the right time to sell {address} and will close out my file for now. "
-                f"If your plans change down the road and you ever want a fast, hassle-free cash closing, just reply to this thread.\n\n"
-                f"Wishing you all the best,\n{SENDER_SHORT_NAME}"
-            )
-        if subject and body and send_cold_email(lead["owner_email"], subject, body):
-            supabase.table("leads").update({
-                "status": "Followed Up",
-                "followup_stage": stage + 1,
-                "last_contacted_at": now.isoformat()
-            }).eq("id", lead["id"]).execute()
-            log_activity("FOLLOWUP_EMAIL", f"Sent Follow-Up #{stage} to {owner_name}", f"{address} -> {lead['owner_email']}")
-            sent_now += 1
-            time.sleep(random.uniform(4, 8))
-
-
 def create_and_send_contract_pdf(lead):
-    """Emails the filled Texas Seller Purchase Agreement PDF directly to the agreeing homeowner."""
     to_email = (lead.get("owner_email") or "").strip()
     if "@" not in to_email:
         return False
@@ -1321,7 +1167,6 @@ def create_and_send_contract_pdf(lead):
 
 
 def check_inbox_replies_and_advance():
-    """Checks Gmail inbox for BOTH homeowner and cash buyer replies and automates contract delivery."""
     if not GMAIL_USER or not GMAIL_PASS:
         return
     try:
@@ -1352,8 +1197,7 @@ def check_inbox_replies_and_advance():
                 body_text = msg.get_payload(decode=True).decode(errors="ignore")
 
             if "mailer-daemon" in sender_email or "postmaster" in sender_email:
-                bounced = extract_valid_emails(body_text)
-                for b_addr in bounced:
+                for b_addr in extract_valid_emails(body_text):
                     supabase.table("leads").update({"status": "Bounced / Invalid Email"}).eq("owner_email", b_addr).execute()
                     log_activity("EMAIL_BOUNCED", f"Marked {b_addr} as Invalid", "Stopped future follow-ups.")
                 continue
@@ -1366,18 +1210,10 @@ def check_inbox_replies_and_advance():
                 if any(word in reply_lower for word in positive_words):
                     pdf_sent = create_and_send_contract_pdf(lead)
                     supabase.table("leads").update({"status": "Under Contract"}).eq("id", lead["id"]).execute()
-                    log_activity(
-                        "CONTRACT_PDF_SENT",
-                        f"Seller Agreed! Purchase PDF Sent to {sender_email}",
-                        f"Property: {lead['address']} | Attached: {pdf_sent}"
-                    )
+                    log_activity("CONTRACT_PDF_SENT", f"Seller Agreed! Purchase PDF Sent to {sender_email}", f"Property: {lead['address']} | Attached: {pdf_sent}")
                 else:
                     supabase.table("leads").update({"status": "Negotiating"}).eq("id", lead["id"]).execute()
-                    log_activity(
-                        "SELLER_REPLIED",
-                        f"New Reply from Owner {sender_email} ({lead['address']})",
-                        f"Message: {body_text[:120]}..."
-                    )
+                    log_activity("SELLER_REPLIED", f"New Reply from Owner {sender_email} ({lead['address']})", f"Message: {body_text[:120]}...")
                 continue
 
             matched_buyer = supabase.table("cash_buyers").select("*").eq("buyer_email", sender_email).execute().data
@@ -1393,24 +1229,19 @@ def check_inbox_replies_and_advance():
                         f"Hi {buyer.get('buyer_name', 'there')},\n\nAttached is the Texas Assignment of Contract for {deal['address']}. "
                         f"Please sign and return so we can submit to title.\n\nBest,\n{BUYER_LEGAL_NAME}",
                         pdf_path=b_pdf,
-                        pdf_name="Texas_Assignment_Contract.pdf"
+                        pdf_name="Texas_Assignment_Contract.pdf",
                     )
                     supabase.table("leads").update({"status": "Assigned / Closing"}).eq("id", deal["id"]).execute()
-                    log_activity(
-                        "BUYER_CONTRACT_SENT",
-                        f"Buyer Claimed Deal! Assignment PDF Sent to {sender_email}",
-                        f"Property: {deal['address']}"
-                    )
+                    log_activity("BUYER_CONTRACT_SENT", f"Buyer Claimed Deal! Assignment PDF Sent to {sender_email}", f"Property: {deal['address']}")
                 else:
                     log_activity("BUYER_REPLIED", f"Reply from Buyer {sender_email}", f"Message: {body_text[:120]}...")
 
         mail.logout()
     except Exception as e:
-        print("IMAP reply check error:", e)
+        log_activity("IMAP_ERROR", "Inbox Reply Check Failed", str(e)[:160])
 
 
 def blast_under_contract_deals_to_buyers():
-    """Automatically emails up to 25 different matching cash buyers/day when a deal is marked 'Under Contract'."""
     sent_today = get_todays_sent_count(["BUYER_OUTREACH"])
     remaining = max(0, BUYER_DAILY_LIMIT - sent_today)
     if remaining == 0:
@@ -1463,16 +1294,18 @@ def blast_under_contract_deals_to_buyers():
             supabase.table("leads").update({"status": "Pitched to Buyers"}).eq("id", deal["id"]).execute()
 
 
+# ==============================================================================
+# 6. MAIN RUNNER (OUTBOUND & FOLLOW-UPS FIRST, SCRAPING SECOND)
+# ==============================================================================
 if __name__ == "__main__":
     cleanup_stale_leads()
+    check_inbox_replies_and_advance()
+    process_outbound_queue()
+    send_follow_up_emails()
+    blast_under_contract_deals_to_buyers()
     populate_texas_cash_buyers()
     process_manual_queue()
     fetch_and_email_texas_deals()
     sync_downloadable_contracts_to_db()
-    process_outbound_queue()
-    send_follow_up_emails()
-    check_inbox_replies_and_advance()
-    blast_under_contract_deals_to_buyers()
 
 
-    
