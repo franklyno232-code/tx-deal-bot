@@ -254,8 +254,7 @@ def send_follow_up_emails():
         return
 
     now = datetime.now(timezone.utc)
-    # Update this query inside send_follow_up_emails() so old leads are always caught:
-        try:
+    try:
         active_leads = supabase.table("leads").select("*").not_.in_(
             "status",
             ["Ready to Email", "Pending AI Review", "Analyzed (Manual)", "Under Contract",
@@ -265,6 +264,87 @@ def send_follow_up_emails():
     except Exception as e:
         log_activity("DB_ERROR", "Failed fetching leads for follow-up", str(e)[:200])
         return
+
+    sent_now = 0
+    for lead in active_leads:
+        if sent_now >= remaining:
+            break
+
+        to_email = (lead.get("owner_email") or "").strip()
+        if "@" not in to_email or ".." in to_email or "*" in to_email:
+            continue
+
+        stage = int(lead.get("followup_stage") or 1)
+        if stage >= 4:
+            continue
+
+        last_str = lead.get("last_contacted_at") or lead.get("created_at")
+        if not last_str:
+            continue
+
+        try:
+            last_dt = datetime.fromisoformat(str(last_str).replace("Z", "+00:00"))
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            log_activity("DEBUG_ERROR", f"Bad timestamp on lead {lead.get('id')}", str(last_str))
+            continue
+
+        hours_since = (now - last_dt).total_seconds() / 3600.0
+        offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
+        owner_name = lead.get("owner_name", "there")
+        address = lead.get("address", "your property")
+
+        subject = ""
+        body = ""
+
+        # Stage 1 -> Follow-Up #1 at ~3 Days (70 hours)
+        if stage == 1 and hours_since >= 70:
+            subject = f"Re: Cash Offer Inquiry for {address}"
+            body = (
+                f"Hi {owner_name},\n\n"
+                f"Just following up on my note from a few days ago regarding {address}. "
+                f"To be completely transparent about how we work: I am a direct Texas investor/acquisition specialist. "
+                f"We buy properties strictly AS-IS (you don't need to clean, repair, or pay any realtor commissions), "
+                f"and we close through an established Texas title company in 14 days.\n\n"
+                f"Even if our {offer_amt} estimate isn't quite what you had in mind, reply back with a number that works for you.\n\n"
+                f"Best,\n{SENDER_SHORT_NAME}"
+            )
+        # Stage 2 -> Follow-Up #2 at ~7 Days (94 hours after Follow-Up #1)
+        elif stage == 2 and hours_since >= 94:
+            subject = f"Quick question about {address}"
+            body = (
+                f"Hi {owner_name},\n\n"
+                f"I wanted to check in one more time on {address}. Many homeowners we work with in Texas appreciate "
+                f"avoiding months of showings, inspection repairs, and 6% agent fees.\n\n"
+                f"If you would like me to email over a simple 1-page Texas Purchase Agreement for {offer_amt} just so you can review "
+                f"the terms with zero obligation, simply reply 'Yes' to this email.\n\n"
+                f"Warm regards,\n{BUYER_LEGAL_NAME}\nTexas Cash Acquisitions"
+            )
+        # Stage 3 -> Follow-Up #3 at ~14 Days (166 hours after Follow-Up #2)
+        elif stage == 3 and hours_since >= 166:
+            subject = f"Closing my file for {address}"
+            body = (
+                f"Hi {owner_name},\n\n"
+                f"Since I haven't heard back, I'll assume now isn't the right time to sell {address} and will close out my file for now. "
+                f"If your plans change down the road and you ever want a fast, hassle-free cash closing, just reply to this thread.\n\n"
+                f"Wishing you all the best,\n{SENDER_SHORT_NAME}"
+            )
+
+        if subject and body and send_cold_email(to_email, subject, body):
+            try:
+                supabase.table("leads").update({
+                    "status": "Followed Up",
+                    "followup_stage": stage + 1,
+                    "last_contacted_at": now.isoformat(),
+                }).eq("id", lead["id"]).execute()
+            except Exception as db_err:
+                log_activity("DB_ERROR", f"Follow-up sent but DB update failed for ID {lead['id']}", str(db_err)[:200])
+                supabase.table("leads").update({"status": "Followed Up"}).eq("id", lead["id"]).execute()
+
+            log_activity("FOLLOWUP_EMAIL", f"Sent Follow-Up #{stage} to {owner_name}", f"{address} -> {to_email}")
+            sent_now += 1
+            time.sleep(random.uniform(4, 8))
 
 # ==============================================================================
 # 3. SKIP-TRACING & MULTI-API OWNER EMAIL LOOKUP
