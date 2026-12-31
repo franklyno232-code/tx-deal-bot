@@ -213,12 +213,11 @@ def process_outbound_queue():
         log_activity("DB_ERROR", "Failed fetching Ready to Email leads", str(e)[:200])
         return
 
-    if not ready:
-        return
-
     for lead in ready:
         to_email = (lead.get("owner_email") or "").strip()
-        if "@" not in to_email:
+        if "@" not in to_email or ".." in to_email or "*" in to_email:
+            supabase.table("leads").update({"status": "Bounced / Invalid Email"}).eq("id", lead["id"]).execute()
+            log_activity("EMAIL_BOUNCED", f"Cleared Masked Email ({to_email})", f"Lead: {lead.get('address', 'Unknown')}")
             continue
 
         subject = f"Cash Offer Inquiry for {lead['address']} ({lead['city']})"
@@ -256,10 +255,13 @@ def send_follow_up_emails():
 
     now = datetime.now(timezone.utc)
     # Update this query inside send_follow_up_emails() so old leads are always caught:
-    try:
-        active_leads = supabase.table("leads").select("*").in_(
-            "status", ["Emailed (In Progress)", "Followed Up", "Emailed", "Contacted"]
+        try:
+        active_leads = supabase.table("leads").select("*").not_.in_(
+            "status",
+            ["Ready to Email", "Pending AI Review", "Analyzed (Manual)", "Under Contract",
+             "Negotiating", "Pitched to Buyers", "Assigned / Closing", "Bounced / Invalid Email", "Expired / Off-Market"]
         ).execute().data
+        log_activity("DEBUG_INFO", f"Follow-Up Check: {len(active_leads)} contacted leads in pipeline", "Checking 70h/94h/166h timers...")
     except Exception as e:
         log_activity("DB_ERROR", "Failed fetching leads for follow-up", str(e)[:200])
         return
@@ -577,8 +579,9 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
             log_activity("DEBUG_INFO", f"Matched Email via {source_tag}", f"{clean_street} -> {found}")
             return found, formatted_name
 
+    
+    log_activity("DEBUG_INFO", f"Skip-Trace Miss: {clean_street}", f"Resolved Name: '{formatted_name or 'NONE'}' | RapidAPI Exhausted: {len(EXHAUSTED_RAPIDAPI_KEYS)}/{len(RAPIDAPI_KEYS_LIST)}")
     return "", formatted_name
-
 
 # ==============================================================================
 # 4. TEXAS PROPERTY DISCOVERY (HOMEHARVEST + FIRECRAWL + CRAIGSLIST)
