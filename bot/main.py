@@ -31,12 +31,18 @@ GMAIL_USER = os.environ.get("GMAIL_USER", "").strip()
 GMAIL_PASS = os.environ.get("GMAIL_APP_PASSWORD", "").strip()
 
 RAPIDAPI_KEYS_LIST = [k.strip() for k in os.environ.get("RAPIDAPI_KEY", "").split(",") if k.strip()]
+ALTERLAB_API_KEY = os.environ.get("ALTERLAB_API_KEY", "").strip()
+BLITZ_API_KEY = os.environ.get("BLITZ_API_KEY", "").strip()
 CONTEXT_API_KEY = os.environ.get("CONTEXT_API_KEY", "").strip()
 FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "").strip()
 APOLLO_API_KEY = os.environ.get("APOLLO_API_KEY", "").strip()
 PROSPEO_API_KEY = os.environ.get("PROSPEO_API_KEY", "").strip()
 LINKFINDER_API_KEY = os.environ.get("LINKFINDER_API_KEY", "").strip()
 GAMALOGIC_API_KEY = os.environ.get("GAMALOGIC_API_KEY", "").strip()
+SCRAPERAPI_KEY = os.environ.get("SCRAPERAPI_KEY", "").strip()
+ZENROWS_API_KEY = os.environ.get("ZENROWS_API_KEY", "").strip()
+SCRAPINGBEE_API_KEY = os.environ.get("SCRAPINGBEE_API_KEY", "").strip()
+DECODO_PROXY_URL = os.environ.get("DECODO_PROXY_URL", "").strip()
 
 EXHAUSTED_RAPIDAPI_KEYS = set()
 
@@ -45,6 +51,8 @@ def dec(s: str) -> str:
 
 RAPIDAPI_HOST = dec("c2tpcC10cmFjaW5nLXdvcmtpbmctYXBpLnAucmFwaWRhcGkuY29t")
 FIRECRAWL_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuZmlyZWNyYXdsLmRldi92Mi9zY3JhcGU=")
+ALTERLAB_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuYWx0ZXJsYWIuaW8vdjEvc2NyYXBl")
+BLITZ_ENRICH_URL = dec("aHR0cHM6Ly9hcGkuYmxpdHotYXBpLmFpL3YyL2VucmljaG1lbnQvcGVyc29u")
 CONTEXT_SEARCH_URL = dec("aHR0cHM6Ly9hcGkuY29udGV4dC5kZXYvdjEvc2VhcmNo")
 ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
 ARCGIS_BASE = dec("aHR0cHM6Ly9zZXJ2ZXIuYXJjZ2lzb25saW5lLmNvbS9BcmNHSVMvcmVzdC9zZXJ2aWNlcy9Xb3JsZF9JbWFnZXJ5L01hcFNlcnZlci9leHBvcnQ=")
@@ -54,6 +62,9 @@ LINKFINDER_API_URL = dec("aHR0cHM6Ly9hcGkubGlua2ZpbmRlcmFpLmNvbQ==")
 PROSPEO_LINKEDIN_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9saW5rZWRpbi1lbWFpbC1maW5kZXI=")
 PROSPEO_EMAIL_URL = dec("aHR0cHM6Ly9hcGkucHJvc3Blby5pby9lbWFpbC1maW5kZXI=")
 GAMALOGIC_FIND_URL = dec("aHR0cHM6Ly9hcGkuZ2FtYWxvZ2ljLmNvbS9lbWFpbC1kaXNjb3Zlcnkv")
+SCRAPERAPI_BASE_URL = dec("aHR0cHM6Ly9hcGkuc2NyYXBlcmFwaS5jb20v")
+ZENROWS_BASE_URL = dec("aHR0cHM6Ly9hcGkuemVucm93cy5jb20vdjEv")
+SCRAPINGBEE_BASE_URL = dec("aHR0cHM6Ly9hcHAuc2NyYXBpbmdiZWUuY29tL2FwaS92MS8=")
 
 DAILY_EMAIL_LIMIT = int(os.environ.get("DAILY_EMAIL_LIMIT", "25"))
 BUYER_DAILY_LIMIT = int(os.environ.get("BUYER_DAILY_LIMIT", "25"))
@@ -101,6 +112,40 @@ def ask_gemini(prompt: str):
                 time.sleep(3)
                 continue
             raise
+
+
+def _fetch_via_proxy_pool(target_url: str, render_js: bool = False) -> str:
+    """Rotates ScraperAPI -> ZenRows -> ScrapingBee -> Decodo so anti-bot pages always load."""
+    providers = [
+        ("ScraperAPI", SCRAPERAPI_KEY, SCRAPERAPI_BASE_URL, {"api_key": SCRAPERAPI_KEY, "url": target_url, **({"render": "true"} if render_js else {})}),
+        ("ZenRows", ZENROWS_API_KEY, ZENROWS_BASE_URL, {"apikey": ZENROWS_API_KEY, "url": target_url, **({"js_render": "true"} if render_js else {})}),
+        ("ScrapingBee", SCRAPINGBEE_API_KEY, SCRAPINGBEE_BASE_URL, {"api_key": SCRAPINGBEE_API_KEY, "url": target_url, "render_js": "true" if render_js else "false"}),
+    ]
+    for name, key, base, params in providers:
+        if not key:
+            continue
+        try:
+            res = requests.get(base, params=params, timeout=25)
+            if res.status_code == 200 and len(res.text) > 400:
+                return res.text
+            log_activity("DEBUG_INFO", f"{name} HTTP {res.status_code}", f"Trying next proxy for {target_url[:60]}")
+        except Exception as e:
+            log_activity("DEBUG_ERROR", f"{name} Error", str(e)[:120])
+
+    if DECODO_PROXY_URL:
+        try:
+            res = requests.get(
+                target_url,
+                headers=BROWSER_HEADERS,
+                proxies={"http": DECODO_PROXY_URL, "https": DECODO_PROXY_URL},
+                timeout=20,
+            )
+            if res.status_code == 200 and len(res.text) > 400:
+                return res.text
+        except Exception as e:
+            log_activity("DEBUG_ERROR", "Decodo Proxy Error", str(e)[:120])
+
+    return ""
 
 
 # ==============================================================================
@@ -210,92 +255,17 @@ def send_follow_up_emails():
         return
 
     now = datetime.now(timezone.utc)
+    # Update this query inside send_follow_up_emails() so old leads are always caught:
     try:
         active_leads = supabase.table("leads").select("*").in_(
-            "status", ["Emailed (In Progress)", "Followed Up"]
+            "status", ["Emailed (In Progress)", "Followed Up", "Emailed", "Contacted"]
         ).execute().data
     except Exception as e:
         log_activity("DB_ERROR", "Failed fetching leads for follow-up", str(e)[:200])
         return
 
-    sent_now = 0
-    for lead in active_leads:
-        if sent_now >= remaining:
-            break
-
-        stage = int(lead.get("followup_stage") or 1)
-        if stage >= 4:
-            continue
-
-        last_str = lead.get("last_contacted_at") or lead.get("created_at")
-        if not last_str:
-            continue
-
-        try:
-            last_dt = datetime.fromisoformat(str(last_str).replace("Z", "+00:00"))
-            if last_dt.tzinfo is None:
-                last_dt = last_dt.replace(tzinfo=timezone.utc)
-        except Exception:
-            log_activity("DEBUG_ERROR", f"Bad timestamp on lead {lead.get('id')}", str(last_str))
-            continue
-        hours_since = (now - last_dt).total_seconds() / 3600.0
-        offer_amt = f"${int(float(lead.get('offer_price') or 100000)):,}"
-        owner_name = lead.get("owner_name", "there")
-        address = lead.get("address", "your property")
-
-        subject = ""
-        body = ""
-
-        # Stage 1 -> Follow-Up #1 at ~3 Days (70 hours accounts for cron timing variance)
-        if stage == 1 and hours_since >= 70:
-            subject = f"Re: Cash Offer Inquiry for {address}"
-            body = (
-                f"Hi {owner_name},\n\n"
-                f"Just following up on my note from a few days ago regarding {address}. "
-                f"To be completely transparent about how we work: I am a direct Texas investor/acquisition specialist. "
-                f"We buy properties strictly AS-IS (you don't need to clean, repair, or pay any realtor commissions), "
-                f"and we close through an established Texas title company in 14 days.\n\n"
-                f"Even if our {offer_amt} estimate isn't quite what you had in mind, reply back with a number that works for you.\n\n"
-                f"Best,\n{SENDER_SHORT_NAME}"
-            )
-        # Stage 2 -> Follow-Up #2 at ~7 Days (94 hours after Follow-Up #1)
-        elif stage == 2 and hours_since >= 94:
-            subject = f"Quick question about {address}"
-            body = (
-                f"Hi {owner_name},\n\n"
-                f"I wanted to check in one more time on {address}. Many homeowners we work with in Texas appreciate "
-                f"avoiding months of showings, inspection repairs, and 6% agent fees.\n\n"
-                f"If you would like me to email over a simple 1-page Texas Purchase Agreement for {offer_amt} just so you can review "
-                f"the terms with zero obligation, simply reply 'Yes' to this email.\n\n"
-                f"Warm regards,\n{BUYER_LEGAL_NAME}\nTexas Cash Acquisitions"
-            )
-        # Stage 3 -> Follow-Up #3 at ~14 Days (166 hours after Follow-Up #2)
-        elif stage == 3 and hours_since >= 166:
-            subject = f"Closing my file for {address}"
-            body = (
-                f"Hi {owner_name},\n\n"
-                f"Since I haven't heard back, I'll assume now isn't the right time to sell {address} and will close out my file for now. "
-                f"If your plans change down the road and you ever want a fast, hassle-free cash closing, just reply to this thread.\n\n"
-                f"Wishing you all the best,\n{SENDER_SHORT_NAME}"
-            )
-
-        if subject and body and send_cold_email(lead["owner_email"], subject, body):
-            try:
-                supabase.table("leads").update({
-                    "status": "Followed Up",
-                    "followup_stage": stage + 1,
-                    "last_contacted_at": now.isoformat(),
-                }).eq("id", lead["id"]).execute()
-            except Exception as db_err:
-                log_activity("DB_ERROR", f"Follow-up sent but DB update failed for ID {lead['id']}", str(db_err)[:200])
-                supabase.table("leads").update({"status": "Followed Up"}).eq("id", lead["id"]).execute()
-
-            log_activity("FOLLOWUP_EMAIL", f"Sent Follow-Up #{stage} to {owner_name}", f"{address} -> {lead['owner_email']}")
-            sent_now += 1
-            time.sleep(random.uniform(4, 8))
-
 # ==============================================================================
-# 3. SKIP-TRACING & PROPERTY OWNER EMAIL LOOKUP
+# 3. SKIP-TRACING & MULTI-API OWNER EMAIL LOOKUP
 # ==============================================================================
 def _clean_owner_name(raw_name: str) -> str:
     if not raw_name:
@@ -318,10 +288,13 @@ def extract_valid_emails(text: str) -> list[str]:
         "example.com", "test.com", "sentry.io", "wixpress.com",
         "craigslist.org", "zillow.com", "rapidapi.com", "alterlab.io",
         "firecrawl.dev", "supabase.co", "noreply", "no-reply", "domain.com",
+        "zenrows.com", "scraperapi.com", "scrapingbee.com",
     )
     valid = []
     for email_addr in raw_emails:
         e_lower = email_addr.lower().strip(".")
+        if ".." in e_lower or "*" in e_lower:
+            continue
         if any(bad in e_lower for bad in blocked_domains):
             continue
         if e_lower.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")):
@@ -360,8 +333,8 @@ def _fetch_rapidapi_person_email(person_id: str, api_key: str, full_name: str = 
                 emails = extract_valid_emails(json.dumps(res2.json()))
                 if emails:
                     return emails[0]
-    except Exception as e:
-        log_activity("DEBUG_ERROR", "RapidAPI Detail Error", str(e)[:120])
+    except Exception:
+        pass
     return ""
 
 
@@ -387,10 +360,10 @@ def _lookup_via_apollo(full_name: str) -> str:
         if res.status_code == 200:
             person = res.json().get("person") or {}
             email_val = (person.get("email") or "").strip().lower()
-            if "@" in email_val and "email_not_unlocked" not in email_val:
+            if "@" in email_val and "email_not_unlocked" not in email_val and ".." not in email_val:
                 return email_val
             personal = person.get("personal_emails") or []
-            if personal and "@" in str(personal[0]):
+            if personal and "@" in str(personal[0]) and ".." not in str(personal[0]):
                 return str(personal[0]).strip().lower()
     except Exception as e:
         log_activity("DEBUG_ERROR", "Apollo Error", str(e)[:120])
@@ -435,6 +408,25 @@ def _lookup_via_linkfinder_and_prospeo(full_name: str, city_state: str) -> str:
     return ""
 
 
+def _lookup_via_blitz(full_name: str, city_state: str) -> str:
+    if not BLITZ_API_KEY or not full_name or full_name.lower() == "property owner":
+        return ""
+    try:
+        res = requests.post(
+            BLITZ_ENRICH_URL,
+            headers={"x-api-key": BLITZ_API_KEY, "Content-Type": "application/json"},
+            json={"full_name": full_name, "location": city_state},
+            timeout=15,
+        )
+        if res.status_code == 200:
+            emails = extract_valid_emails(json.dumps(res.json()))
+            if emails:
+                return emails[0]
+    except Exception:
+        pass
+    return ""
+
+
 def _lookup_via_gamalogic(full_name: str) -> str:
     if not GAMALOGIC_API_KEY or not full_name or full_name.lower() == "property owner":
         return ""
@@ -452,10 +444,10 @@ def _lookup_via_gamalogic(full_name: str) -> str:
                 records = res.json().get("gamalogic_emailid_vrfy") or [{}]
                 status = str(records[0].get("message", "")).lower()
                 found_email = str(records[0].get("emailid", "")).strip().lower()
-                if "@" in found_email and status in ("valid", "catch all", "deliverable"):
+                if "@" in found_email and ".." not in found_email and status in ("valid", "catch all", "deliverable"):
                     return found_email
         except Exception:
-            break  # Stop retrying domains if Gamalogic connection times out
+            break
     return ""
 
 
@@ -475,6 +467,36 @@ def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
                 return emails[0]
     except Exception:
         pass
+    return ""
+
+
+def _lookup_via_proxy_and_alterlab(full_name: str, street: str, city_state: str) -> str:
+    """Uses AlterLab + Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee -> Decodo) to find public contact pages."""
+    query_str = urllib.parse.quote(f'"{full_name or street}" "{city_state}" "@gmail.com" OR "@yahoo.com"')
+    search_url = f"https://duckduckgo.com{query_str}"
+
+    if ALTERLAB_API_KEY:
+        try:
+            al_res = requests.post(
+                ALTERLAB_SCRAPE_URL,
+                headers={"Authorization": f"Bearer {ALTERLAB_API_KEY}", "Content-Type": "application/json"},
+                json={"url": search_url},
+                timeout=20,
+            )
+            if al_res.status_code == 200:
+                emails = extract_valid_emails(al_res.text)
+                if emails:
+                    return emails[0]
+        except Exception:
+            pass
+
+    if SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY or DECODO_PROXY_URL:
+        html = _fetch_via_proxy_pool(search_url, render_js=False)
+        if html:
+            emails = extract_valid_emails(html)
+            if emails:
+                return emails[0]
+
     return ""
 
 
@@ -541,15 +563,18 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         except Exception:
             pass
 
-    # 3. Enrichment Fallbacks
-    for fn in (
-        lambda: _lookup_via_apollo(formatted_name),
-        lambda: _lookup_via_linkfinder_and_prospeo(formatted_name, citystatezip.strip()),
-        lambda: _lookup_via_gamalogic(formatted_name),
-        lambda: _lookup_via_context(formatted_name, clean_street, citystatezip.strip()),
-    ):
+    # 3. Enrichment & Proxy Pool Fallbacks
+    for source_tag, fn in [
+        ("Apollo", lambda: _lookup_via_apollo(formatted_name)),
+        ("Prospeo", lambda: _lookup_via_linkfinder_and_prospeo(formatted_name, citystatezip.strip())),
+        ("Blitz", lambda: _lookup_via_blitz(formatted_name, citystatezip.strip())),
+        ("Gamalogic", lambda: _lookup_via_gamalogic(formatted_name)),
+        ("Context", lambda: _lookup_via_context(formatted_name, clean_street, citystatezip.strip())),
+        ("ProxyPool/AlterLab", lambda: _lookup_via_proxy_and_alterlab(formatted_name, clean_street, citystatezip.strip())),
+    ]:
         found = fn()
         if found:
+            log_activity("DEBUG_INFO", f"Matched Email via {source_tag}", f"{clean_street} -> {found}")
             return found, formatted_name
 
     return "", formatted_name
@@ -651,6 +676,33 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
                     return listings, "Firecrawl FSBO"
         except Exception as e:
             log_activity("DEBUG_ERROR", "Firecrawl Error", str(e)[:120])
+
+    # 👇 PASTE THIS PROXY POOL FALLBACK RIGHT HERE 👇
+    if SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY or DECODO_PROXY_URL:
+        html = _fetch_via_proxy_pool(target_url, render_js=True)
+        if html:
+            clean_text = " ".join(re.sub(r"<[^>]+>", " ", html).split())[:8000]
+            try:
+                parsed = ask_gemini(
+                    f'Extract up to 8 For Sale By Owner (FSBO) residential listings in {city_state} from this page text. '
+                    f'Return ONLY a valid JSON list of objects with keys "street", "city", "zip", "price" (number): {clean_text}'
+                )
+                if isinstance(parsed, list):
+                    listings = [
+                        {
+                            "addressStreet": str(it.get("street") or "").strip(),
+                            "addressCity": str(it.get("city") or city_only).strip(),
+                            "addressZipcode": str(it.get("zip") or "").strip(),
+                            "price": it.get("price") or 0,
+                            "statusText": "Zillow FSBO (Proxy Pool)",
+                        }
+                        for it in parsed[:8] if len(str(it.get("street") or "").strip()) >= 5
+                    ]
+                    if listings:
+                        return listings, "Proxy Pool FSBO"
+            except Exception as e:
+                log_activity("DEBUG_ERROR", "Proxy Pool Gemini Parse Error", str(e)[:120])
+    # 👆 END OF PROXY POOL FALLBACK 👆
 
     return [], "None"
 
@@ -985,9 +1037,8 @@ def fetch_and_email_texas_deals():
             log_activity("DB_INSERT_ERROR", f"Failed processing lead {clean_addr}", str(e)[:140])
             continue
 
-    if added > 0:
+       if added > 0:
         log_activity("NEW_DEAL", f"Caught {added} New TX Property Owners", "Queued verified homeowner emails for outreach.")
-
 
 # ==============================================================================
 # 5. CASH BUYERS, CONTRACTS & INBOX AUTOMATION
@@ -1002,7 +1053,11 @@ def populate_texas_cash_buyers():
             '"real estate investor" "cash buyer" Houston Dallas Austin "@gmail.com"',
         ]
         for q in tx_queries:
-            res = requests.get(f"https://duckduckgo.com{urllib.parse.quote(q)}", headers=BROWSER_HEADERS, timeout=10)
+            res = requests.get(
+                f"https://duckduckgo.com{urllib.parse.quote(q)}",
+                headers=BROWSER_HEADERS,
+                timeout=10,
+            )
             if res.status_code != 200:
                 continue
             for em in extract_valid_emails(res.text)[:5]:
