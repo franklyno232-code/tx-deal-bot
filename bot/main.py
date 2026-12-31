@@ -1120,7 +1120,7 @@ def fetch_and_email_texas_deals():
         clean_addr = str(d.get("address") or "").strip()
         city = str(d.get("city") or "Texas").strip()
 
-             if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", caught_email):
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", caught_email):
             continue
 
         try:
