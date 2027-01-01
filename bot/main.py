@@ -672,26 +672,35 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                     formatted_name = _clean_owner_name(extracted_name)
         except Exception:
             pass
-
-       # 2B. Resolve Owner Name via Proxy Pool (Bing + DuckDuckGo) + Gemini
+    # 2B. Resolve Owner Name & Email via FastPeopleSearch + Bing + DuckDuckGo (ZenRows/ScraperAPI/ScrapingBee)
     if not formatted_name and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
+        street_slug = re.sub(r"[^a-zA-Z0-9]+", "-", clean_street.lower()).strip("-")
+        city_state_slug = re.sub(r"[^a-zA-Z0-9]+", "-", city_only_tx.lower()).strip("-")
+        fps_url = dec("aHR0cHM6Ly93d3cuZmFzdHBlb3BsZXNlYXJjaC5jb20vYWRkcmVzcy8=") + f"{street_slug}_{city_state_slug}"
         q_name = urllib.parse.quote(f'"{clean_street}" "{city_only_tx}" resident OR owner')
         bing_url = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9") + q_name
-        html = _fetch_via_proxy_pool(bing_url, render_js=False) or _fetch_via_proxy_pool(f"{DDG_HTML_URL}{q_name}", render_js=False)
-        if html:
+        ddg_url = f"{DDG_HTML_URL}{q_name}"
+
+        for target in (fps_url, bing_url, ddg_url):
+            html = _fetch_via_proxy_pool(target, render_js=False)
+            if not html:
+                continue
             direct_em = extract_valid_emails(html)
             if direct_em:
-                return direct_em[0], "Property Owner"
-            clean_snip = " ".join(re.sub(r"<[^>]+>", " ", html).split())[:3000]
+                log_activity("DEBUG_INFO", f"Direct Proxy Match: {clean_street}", direct_em[0])
+                return direct_em[0], formatted_name or "Property Owner"
+            clean_snip = " ".join(re.sub(r"<[^>]+>", " ", html).split())[:3500]
             try:
                 extracted_name = ask_gemini(
-                    f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {city_only_tx} from this search snippet, or return "NONE": {clean_snip}'
+                    f'Extract ONLY the current homeowner/resident full name (First Last) for {clean_street}, {city_only_tx} from this page text, or return "NONE": {clean_snip}'
                 )
                 if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
                     formatted_name = _clean_owner_name(extracted_name)
+                    log_activity("DEBUG_INFO", f"Resolved Name via Proxy Pool: {clean_street}", formatted_name)
+                    break
             except Exception:
                 pass
-
+      
     # 3. Enrichment & Proxy Pool Fallbacks
     for source_tag, fn in [
         ("Apollo", lambda: _lookup_via_apollo(formatted_name)),
