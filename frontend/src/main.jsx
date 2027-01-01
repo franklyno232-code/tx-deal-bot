@@ -10,7 +10,6 @@ const BUYER_LEGAL_NAME = 'Alexander Somtoochukwu Okeke';
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const PEXELS_CDN = atob('aHR0cHM6Ly9pbWFnZXMucGV4ZWxzLmNvbS9waG90b3Mv');
-const PEXELS_CDN = atob('aHR0cHM6Ly9pbWFnZXMucGV4ZWxzLmNvbS9waG90b3Mv');
 
 const REAL_HOUSE_IMAGES = [
   PEXELS_CDN + '106399/pexels-photo-106399.jpeg?auto=compress&cs=tinysrgb&w=600',
