@@ -19,109 +19,106 @@ const REAL_HOUSE_IMAGES = [
 const AQUATIC_WILDLIFE_VIDEOS = [
   'https://mixkit.co',
   'https://mixkit.co',
-  'https://mixkit.co',
   'https://mixkit.co'
 ];
 
-function generateHousePngDataUrl(size = 512) {
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const s = size / 512;
-
-  const grad = ctx.createLinearGradient(0, 0, size, size);
-  grad.addColorStop(0, '#0f172a');
-  grad.addColorStop(1, '#1e293b');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.fillStyle = '#059669';
-  ctx.fillRect(326 * s, 122 * s, 34 * s, 70 * s);
-
-  ctx.fillStyle = '#f8fafc';
-  ctx.beginPath();
-  ctx.roundRect(142 * s, 222 * s, 228 * s, 152 * s, 12 * s);
-  ctx.fill();
-
-  ctx.fillStyle = '#10b981';
-  ctx.beginPath();
-  ctx.moveTo(256 * s, 96 * s);
-  ctx.lineTo(106 * s, 228 * s);
-  ctx.lineTo(136 * s, 248 * s);
-  ctx.lineTo(256 * s, 142 * s);
-  ctx.lineTo(376 * s, 248 * s);
-  ctx.lineTo(406 * s, 228 * s);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = '#34d399';
-  ctx.font = `bold ${Math.round(38 * s)}px system-ui, -apple-system, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.fillText('TX WHOLESALE', 256 * s, 436 * s);
-
-  return canvas.toDataURL('image/png');
-}
-
 function RealHouseLiveLogo() {
   const [idx, setIdx] = useState(0);
-  const [loadedMap, setLoadedMap] = useState({});
 
   useEffect(() => {
     const timer = setInterval(() => {
       setIdx(prev => (prev + 1) % REAL_HOUSE_IMAGES.length);
-    }, 3500);
+    }, 2500);
     return () => clearInterval(timer);
   }, []);
-
-  const anyLoaded = Object.values(loadedMap).some(Boolean);
 
   return (
     <div style={{
       position: 'relative',
-      width: '46px',
-      height: '46px',
-      borderRadius: '10px',
+      width: '50px',
+      height: '50px',
+      borderRadius: '12px',
       overflow: 'hidden',
-      border: '2px solid #10b981',
-      boxShadow: '0 0 12px rgba(16, 185, 129, 0.5)',
+      border: '2px solid #34d399',
+      boxShadow: '0 0 15px rgba(52, 211, 153, 0.7)',
       flexShrink: 0,
-      background: 'linear-gradient(135deg, #0f172a, #065f46)',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center'
+      background: '#065f46'
     }}>
-      {!anyLoaded && <span style={{ fontSize: '20px' }}>🏡</span>}
       {REAL_HOUSE_IMAGES.map((src, i) => (
         <img
           key={src}
           src={src}
-          alt=""
-          onLoad={() => setLoadedMap(prev => ({ ...prev, [i]: true }))}
-          onError={e => { e.target.style.display = 'none'; }}
+          alt="House"
           style={{
             position: 'absolute',
             inset: 0,
             width: '100%',
             height: '100%',
             objectFit: 'cover',
-            opacity: loadedMap[i] && i === idx ? 1 : 0,
-            transform: i === idx ? 'scale(1.18)' : 'scale(1)',
-            transition: 'opacity 1s ease-in-out, transform 3.5s ease-out'
+            opacity: i === idx ? 1 : 0,
+            transform: i === idx ? 'scale(1.22) rotate(2deg)' : 'scale(1) rotate(0deg)',
+            transition: 'opacity 0.8s ease-in-out, transform 2.5s ease-in-out'
           }}
         />
       ))}
       <span style={{
         position: 'absolute',
-        bottom: '1px',
+        bottom: '2px',
         right: '3px',
-        fontSize: '8px',
+        fontSize: '9px',
         fontWeight: 'bold',
         color: '#fff',
-        background: 'rgba(15,23,42,0.75)',
-        padding: '0 3px',
-        borderRadius: '3px'
+        background: 'rgba(2, 6, 23, 0.8)',
+        padding: '1px 4px',
+        borderRadius: '4px'
       }}>TX</span>
+    </div>
+  );
+}
+
+function AquaticLiveBackground() {
+  const [vidIdx, setVidIdx] = useState(0);
+
+  useEffect(() => {
+    document.documentElement.style.background = 'transparent';
+    document.body.style.background = 'transparent';
+    const rootEl = document.getElementById('root');
+    if (rootEl) rootEl.style.background = 'transparent';
+  }, []);
+
+  return (
+    <div style={{
+      position: 'fixed',
+      inset: 0,
+      width: '100vw',
+      height: '100vh',
+      zIndex: 0,
+      overflow: 'hidden',
+      pointerEvents: 'none',
+      background: 'linear-gradient(180deg, #0ea5e9 0%, #0284c7 50%, #0369a1 100%)'
+    }}>
+      <video
+        key={AQUATIC_WILDLIFE_VIDEOS[vidIdx]}
+        src={AQUATIC_WILDLIFE_VIDEOS[vidIdx]}
+        autoPlay
+        loop={AQUATIC_WILDLIFE_VIDEOS.length === 1}
+        muted
+        playsInline
+        onEnded={() => setVidIdx(prev => (prev + 1) % AQUATIC_WILDLIFE_VIDEOS.length)}
+        onError={() => setVidIdx(prev => (prev + 1) % AQUATIC_WILDLIFE_VIDEOS.length)}
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          opacity: 1,
+          filter: 'brightness(1.25) contrast(1.1) saturate(1.3)'
+        }}
+      />
+      <div style={{
+        position: 'absolute',
+        inset: 0,
+        background: 'rgba(2, 11, 24, 0.22)'
+      }} />
     </div>
   );
 }
