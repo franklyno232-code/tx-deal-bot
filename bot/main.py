@@ -395,8 +395,8 @@ def extract_valid_emails(text: str) -> list[str]:
         "zenrows.com", "scraperapi.com", "scrapingbee.com",
         "duckduckgo.com", "duckduckgo.co",
     )
-    valid = []
-        for email_addr in raw_emails:
+        valid = []
+    for email_addr in raw_emails:
         e_lower = email_addr.lower().strip(".")
         e_lower = re.sub(r"\.(com|net|org|edu|gov|io|co)[a-z]+$", r".\1", e_lower)
         # Fix truncated major consumer domains (.co -> .com) and reject other cut-off .co snippets
