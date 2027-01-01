@@ -9,17 +9,21 @@ const BUYER_LEGAL_NAME = 'Alexander Somtoochukwu Okeke';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
+const PEXELS_CDN = atob('aHR0cHM6Ly9pbWFnZXMucGV4ZWxzLmNvbS9waG90b3Mv');
+const MIXKIT_CDN = atob('aHR0cHM6Ly9hc3NldHMubWl4a2l0LmNvL3ZpZGVvcy9wcmV2aWV3Lw==');
+
 const REAL_HOUSE_IMAGES = [
-  'https://pexels.com',
-  'https://pexels.com',
-  'https://pexels.com',
-  'https://pexels.com'
+  PEXELS_CDN + '106399/pexels-photo-106399.jpeg?auto=compress&cs=tinysrgb&w=600',
+  PEXELS_CDN + '1396122/pexels-photo-1396122.jpeg?auto=compress&cs=tinysrgb&w=600',
+  PEXELS_CDN + '323780/pexels-photo-323780.jpeg?auto=compress&cs=tinysrgb&w=600',
+  PEXELS_CDN + '259588/pexels-photo-259588.jpeg?auto=compress&cs=tinysrgb&w=600'
 ];
 
 const AQUATIC_WILDLIFE_VIDEOS = [
-  'https://mixkit.co',
-  'https://mixkit.co',
-  'https://mixkit.co'
+  MIXKIT_CDN + 'mixkit-turtle-swimming-in-a-turquoise-sea-11276-large.mp4',
+  MIXKIT_CDN + 'mixkit-small-shark-swimming-4406-large.mp4',
+  MIXKIT_CDN + 'mixkit-sea-turtle-swimming-in-a-clear-bay-27693-large.mp4',
+  MIXKIT_CDN + 'mixkit-fish-underwater-7055-large.mp4'
 ];
 
 function RealHouseLiveLogo() {
