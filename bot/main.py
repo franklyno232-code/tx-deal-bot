@@ -672,16 +672,15 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                     formatted_name = _clean_owner_name(extracted_name)
         except Exception:
             pass
-    # 2B. Resolve Owner Name & Email via FastPeopleSearch + Bing + DuckDuckGo (ZenRows/ScraperAPI/ScrapingBee)
+        # 2B. Resolve Owner Name & Email via Bing + DuckDuckGo (ScraperAPI/ZenRows/ScrapingBee)
     if not formatted_name and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
-        street_slug = re.sub(r"[^a-zA-Z0-9]+", "-", clean_street.lower()).strip("-")
-        city_state_slug = re.sub(r"[^a-zA-Z0-9]+", "-", city_only_tx.lower()).strip("-")
-        fps_url = dec("aHR0cHM6Ly93d3cuZmFzdHBlb3BsZXNlYXJjaC5jb20vYWRkcmVzcy8=") + f"{street_slug}_{city_state_slug}"
-        q_name = urllib.parse.quote(f'"{clean_street}" "{city_only_tx}" resident OR owner')
-        bing_url = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9") + q_name
-        ddg_url = f"{DDG_HTML_URL}{q_name}"
+        q_records = urllib.parse.quote(f'"{clean_street}" "{city_only_tx}" (site:fastpeoplesearch.com OR site:truepeoplesearch.com OR site:cyberbackgroundchecks.com OR "property owner")')
+        q_general = urllib.parse.quote(f'"{clean_street}" "{city_only_tx}" resident OR owner')
+        bing_records_url = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9") + q_records
+        bing_general_url = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9") + q_general
+        ddg_url = f"{DDG_HTML_URL}{q_general}"
 
-        for target in (fps_url, bing_url, ddg_url):
+        for target in (bing_records_url, bing_general_url, ddg_url):
             html = _fetch_via_proxy_pool(target, render_js=False)
             if not html:
                 continue
@@ -692,7 +691,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
             clean_snip = " ".join(re.sub(r"<[^>]+>", " ", html).split())[:3500]
             try:
                 extracted_name = ask_gemini(
-                    f'Extract ONLY the current homeowner/resident full name (First Last) for {clean_street}, {city_only_tx} from this page text, or return "NONE": {clean_snip}'
+                    f'Extract ONLY the current homeowner/resident full name (First Last) for {clean_street}, {city_only_tx} from this search snippet, or return "NONE": {clean_snip}'
                 )
                 if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
                     formatted_name = _clean_owner_name(extracted_name)
