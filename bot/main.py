@@ -532,7 +532,8 @@ def _lookup_via_gamalogic(full_name: str) -> str:
     parts = full_name.strip().split()
     if len(parts) < 2:
         return ""
-    for dom in ["gmail.com", "yahoo.com", "outlook.com"]:
+    # Expanded to top Texas homeowner personal email providers
+    for dom in ["gmail.com", "yahoo.com", "hotmail.com", "aol.com", "att.net", "sbcglobal.net", "icloud.com"]:
         try:
             res = requests.get(
                 GAMALOGIC_FIND_URL,
@@ -549,56 +550,63 @@ def _lookup_via_gamalogic(full_name: str) -> str:
             break
     return ""
 
-
 def _lookup_via_context(full_name: str, street: str, city_state: str) -> str:
     if not CONTEXT_API_KEY:
         return ""
-    try:
-        res = requests.post(
-            CONTEXT_SEARCH_URL,
-            headers={"Authorization": f"Bearer {CONTEXT_API_KEY}", "x-api-key": CONTEXT_API_KEY, "Content-Type": "application/json"},
-            json={"query": f"{full_name} {street} {city_state} email".strip(), "limit": 5},
-            timeout=15,
-        )
-        if res.status_code in (200, 201):
-            emails = extract_valid_emails(json.dumps(res.json()))
-            if emails:
-                return emails[0]
-    except Exception:
-        pass
-    return ""
+    queries = []
+    if full_name and full_name.lower() != "property owner":
+        queries.append(f'"{full_name}" "{city_state}" email')
+    queries.append(f'"{street}" "{city_state}" email')
 
-
-def _lookup_via_proxy_and_alterlab(full_name: str, street: str, city_state: str) -> str:
-    """Uses AlterLab + Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee -> Decodo) to find property-specific emails."""
-    target_term = f'"{full_name}" "{street}"' if full_name else f'"{street}"'
-    query_str = urllib.parse.quote(f'{target_term} "{city_state}" "@gmail.com" OR "@yahoo.com" OR "@hotmail.com" OR "@aol.com"')
-    search_url = f"{DDG_HTML_URL}{query_str}"
-
-    if ALTERLAB_API_KEY:
+    for q in queries:
         try:
-            al_res = requests.post(
-                ALTERLAB_SCRAPE_URL,
-                headers={"Authorization": f"Bearer {ALTERLAB_API_KEY}", "Content-Type": "application/json"},
-                json={"url": search_url},
-                timeout=20,
+            res = requests.post(
+                CONTEXT_SEARCH_URL,
+                headers={"Authorization": f"Bearer {CONTEXT_API_KEY}", "x-api-key": CONTEXT_API_KEY, "Content-Type": "application/json"},
+                json={"query": q, "limit": 5},
+                timeout=15,
             )
-            if al_res.status_code == 200:
-                emails = extract_valid_emails(al_res.text)
+            if res.status_code in (200, 201):
+                emails = extract_valid_emails(json.dumps(res.json()))
                 if emails:
                     return emails[0]
         except Exception:
             pass
-
-    if SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY or (DECODO_PROXY_URL and "://" in DECODO_PROXY_URL):
-        html = _fetch_via_proxy_pool(search_url, render_js=False)
-        if html:
-            emails = extract_valid_emails(html)
-            if emails:
-                return emails[0]
-
     return ""
 
+def _lookup_via_proxy_and_alterlab(full_name: str, street: str, city_state: str) -> str:
+    """Uses AlterLab + Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee -> Decodo) across name+city and street+city."""
+    search_queries = []
+    if full_name and full_name.lower() != "property owner":
+        search_queries.append(f'"{full_name}" "{city_state}" email OR "@gmail.com" OR "@yahoo.com" OR "@hotmail.com"')
+    search_queries.append(f'"{street}" "{city_state}" email OR "@gmail.com" OR "@yahoo.com"')
+
+    for raw_q in search_queries:
+        search_url = f"{DDG_HTML_URL}{urllib.parse.quote(raw_q)}"
+
+        if ALTERLAB_API_KEY:
+            try:
+                al_res = requests.post(
+                    ALTERLAB_SCRAPE_URL,
+                    headers={"Authorization": f"Bearer {ALTERLAB_API_KEY}", "Content-Type": "application/json"},
+                    json={"url": search_url},
+                    timeout=20,
+                )
+                if al_res.status_code == 200:
+                    emails = extract_valid_emails(al_res.text)
+                    if emails:
+                        return emails[0]
+            except Exception:
+                pass
+
+        if SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY or (DECODO_PROXY_URL and "://" in DECODO_PROXY_URL):
+            html = _fetch_via_proxy_pool(search_url, render_js=False)
+            if html:
+                emails = extract_valid_emails(html)
+                if emails:
+                    return emails[0]
+
+    return ""
 
 def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
     formatted_name = _clean_owner_name(owner_name)
@@ -607,6 +615,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
 
     clean_street = re.split(r"[,#]|\b(?:apt|unit|ste|suite|lot)\b", address, flags=re.IGNORECASE)[0].strip()
     citystatezip = city if "TX" in city.upper() else f"{city}, TX"
+    city_only_tx = f"{citystatezip.split(',')[0].strip()}, TX"
 
     # 1. RapidAPI Pool
     for idx, api_key in enumerate(list(RAPIDAPI_KEYS_LIST)):
@@ -647,7 +656,7 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
             name_res = requests.post(
                 CONTEXT_SEARCH_URL,
                 headers={"Authorization": f"Bearer {CONTEXT_API_KEY}", "x-api-key": CONTEXT_API_KEY, "Content-Type": "application/json"},
-                json={"query": f'"{clean_street}" "{citystatezip.strip()}" property owner OR resident', "limit": 3},
+                json={"query": f'"{clean_street}" "{city_only_tx}" property owner OR resident', "limit": 3},
                 timeout=15,
             )
             if name_res.status_code == 200:
@@ -656,16 +665,16 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
                 if direct_em:
                     return direct_em[0], "Property Owner"
                 extracted_name = ask_gemini(
-                    f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {citystatezip} from this text, or return "NONE": {raw_txt[:1500]}'
+                    f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {city_only_tx} from this text, or return "NONE": {raw_txt[:1500]}'
                 )
                 if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
                     formatted_name = _clean_owner_name(extracted_name)
         except Exception:
             pass
 
-    # 2B. Resolve Owner Name via Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee) + Gemini when RapidAPI is exhausted
+    # 2B. Resolve Owner Name via Proxy Pool + Gemini
     if not formatted_name and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
-        q_name = urllib.parse.quote(f'"{clean_street}" "{citystatezip.strip()}" resident OR owner')
+        q_name = urllib.parse.quote(f'"{clean_street}" "{city_only_tx}" resident OR owner')
         html = _fetch_via_proxy_pool(f"{DDG_HTML_URL}{q_name}", render_js=False)
         if html:
             direct_em = extract_valid_emails(html)
@@ -674,22 +683,21 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
             clean_snip = " ".join(re.sub(r"<[^>]+>", " ", html).split())[:3000]
             try:
                 extracted_name = ask_gemini(
-                    f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {citystatezip} from this search snippet, or return "NONE": {clean_snip}'
+                    f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {city_only_tx} from this search snippet, or return "NONE": {clean_snip}'
                 )
                 if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
                     formatted_name = _clean_owner_name(extracted_name)
-                    log_activity("DEBUG_INFO", f"Resolved Name via Proxy Pool: {clean_street}", formatted_name)
             except Exception:
                 pass
 
-    # 3. Enrichment & Proxy Pool Fallbacks (now powered by resolved owner name!)
+    # 3. Enrichment & Proxy Pool Fallbacks
     for source_tag, fn in [
         ("Apollo", lambda: _lookup_via_apollo(formatted_name)),
-        ("Prospeo", lambda: _lookup_via_linkfinder_and_prospeo(formatted_name, citystatezip.strip())),
-        ("Blitz", lambda: _lookup_via_blitz(formatted_name, citystatezip.strip())),
+        ("Prospeo", lambda: _lookup_via_linkfinder_and_prospeo(formatted_name, city_only_tx)),
+        ("Blitz", lambda: _lookup_via_blitz(formatted_name, city_only_tx)),
         ("Gamalogic", lambda: _lookup_via_gamalogic(formatted_name)),
-        ("Context", lambda: _lookup_via_context(formatted_name, clean_street, citystatezip.strip())),
-        ("ProxyPool/AlterLab", lambda: _lookup_via_proxy_and_alterlab(formatted_name, clean_street, citystatezip.strip())),
+        ("Context", lambda: _lookup_via_context(formatted_name, clean_street, city_only_tx)),
+        ("ProxyPool/AlterLab", lambda: _lookup_via_proxy_and_alterlab(formatted_name, clean_street, city_only_tx)),
     ]:
         found = fn()
         if found:
@@ -1045,34 +1053,14 @@ def fetch_and_email_texas_deals():
     try:
         fsbo_items, _ = fetch_craigslist_fsbo()
     except Exception as e:
-        log_activity("SCAN_ERROR", "Craigslist FSBO fetch failed", str(e)[:140])
+        log_activity("SCAN_ERROR", "TX FSBO + SkipTrace fetch failed", str(e)[:140])
         fsbo_items = []
 
-    try:
-        for_sale_items = fetch_tx_for_sale_and_skip_trace(limit=20)
-    except Exception as e:
-        log_activity("SCAN_ERROR", "HomeHarvest + SkipTrace fetch failed", str(e)[:140])
-        for_sale_items = []
-
-    combined_sources = []
-    if fsbo_items:
-        combined_sources.append(
-            "LIVE TEXAS FSBO LISTINGS WITH OWNER EMAIL:\n" + "\n".join(str(item) for item in fsbo_items[:20])
-        )
-    if for_sale_items:
-        sale_lines = [
-            f"Source: {c.get('source')} | Address: {c.get('address')} | "
-            f"City: {c.get('city')} | List Price: ${c.get('list_price')} | Owner: {c.get('owner_name')} | "
-            f"Detected Owner Email: {c.get('owner_email')} | Notes: {c.get('notes')}"
-            for c in for_sale_items[:20]
-        ]
-        combined_sources.append("SKIP-TRACED TEXAS FOR-SALE PROPERTIES:\n" + "\n".join(sale_lines))
-
-    if not combined_sources:
+    if not fsbo_items:
         log_activity("SCAN_INFO", "No new FSBO or skip-traced owner emails found this cycle", "Will retry on next scheduled scan.")
         return
 
-    all_raw = "\n\n".join(combined_sources)
+    all_raw = "LIVE & SKIP-TRACED TEXAS PROPERTY OWNER LEADS:\n" + "\n".join(str(item) for item in fsbo_items[:20])
     prompt = f"""
     You are an expert Texas real estate wholesale acquisition AI.
     Analyze these verified Texas property owner leads (from FSBO listings and skip-traced for-sale properties):
