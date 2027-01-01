@@ -723,39 +723,14 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
         "price reduced", "must sell", "distressed",
     ]
 
+    fsbo_listings = []
+    hh_listings = []
+    sources_used = []
+
     def _safe_str(val) -> str:
         return "" if (val is None or pd.isna(val)) else str(val).strip()
 
-    try:
-        df = scrape_property(location=city_state, listing_type="for_sale", past_days=14)
-        if df is not None and not df.empty:
-            motivated_hits, regular_hits = [], []
-            for _, row in df.iterrows():
-                street_raw = _safe_str(row.get("street")) or _safe_str(row.get("full_street_line"))
-                if len(street_raw) < 5:
-                    continue
-                desc_text = _safe_str(row.get("text")).lower()
-                matched_kw = [kw for kw in motivated_keywords if kw in desc_text]
-                raw_price = row.get("list_price")
-                item = {
-                    "addressStreet": street_raw,
-                    "addressCity": _safe_str(row.get("city")) or city_only,
-                    "addressZipcode": _safe_str(row.get("zip_code")),
-                    "price": 0 if (raw_price is None or pd.isna(raw_price)) else raw_price,
-                    "statusText": (
-                        f"Motivated ({', '.join(matched_kw[:3])}): {desc_text[:120]}"
-                        if matched_kw else f"Active TX For-Sale: {desc_text[:120]}"
-                    ),
-                }
-                (motivated_hits if matched_kw else regular_hits).append(item)
-
-            listings = (motivated_hits + regular_hits)[:10]
-            if listings:
-                label = f"HomeHarvest ({len(motivated_hits)} Motivated)" if motivated_hits else "HomeHarvest"
-                return listings, label
-    except Exception as e:
-        log_activity("DEBUG_ERROR", "HomeHarvest Error", str(e)[:120])
-
+    # 1A. Direct Zillow FSBO via Firecrawl v2 Structured JSON
     if FIRECRAWL_API_KEY:
         try:
             fc_res = requests.post(
@@ -787,11 +762,11 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
                         },
                     }],
                 },
-                timeout=60,
+                timeout=45,
             )
             if fc_res.status_code == 200:
                 extracted = fc_res.json().get("data", {}).get("json", {}).get("listings", [])
-                listings = [
+                fsbo_listings = [
                     {
                         "addressStreet": str(it.get("street") or "").strip(),
                         "addressCity": str(it.get("city") or city_only).strip(),
@@ -801,23 +776,23 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
                     }
                     for it in extracted[:6] if len(str(it.get("street") or "").strip()) >= 5
                 ]
-                if listings:
-                    return listings, "Firecrawl FSBO"
+                if fsbo_listings:
+                    sources_used.append(f"Firecrawl FSBO ({len(fsbo_listings)})")
         except Exception as e:
             log_activity("DEBUG_ERROR", "Firecrawl Error", str(e)[:120])
 
-    # 👇 PASTE THIS PROXY POOL FALLBACK RIGHT HERE 👇
-    if SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY or DECODO_PROXY_URL:
+    # 1B. Direct Zillow FSBO Backup via Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee)
+    if not fsbo_listings and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
         html = _fetch_via_proxy_pool(target_url, render_js=True)
         if html:
             clean_text = " ".join(re.sub(r"<[^>]+>", " ", html).split())[:8000]
             try:
                 parsed = ask_gemini(
-                    f'Extract up to 8 For Sale By Owner (FSBO) residential listings in {city_state} from this page text. '
+                    f'Extract up to 6 For Sale By Owner (FSBO) residential listings in {city_state} from this page text. '
                     f'Return ONLY a valid JSON list of objects with keys "street", "city", "zip", "price" (number): {clean_text}'
                 )
                 if isinstance(parsed, list):
-                    listings = [
+                    fsbo_listings = [
                         {
                             "addressStreet": str(it.get("street") or "").strip(),
                             "addressCity": str(it.get("city") or city_only).strip(),
@@ -825,13 +800,46 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
                             "price": it.get("price") or 0,
                             "statusText": "Zillow FSBO (Proxy Pool)",
                         }
-                        for it in parsed[:8] if len(str(it.get("street") or "").strip()) >= 5
+                        for it in parsed[:6] if len(str(it.get("street") or "").strip()) >= 5
                     ]
-                    if listings:
-                        return listings, "Proxy Pool FSBO"
+                    if fsbo_listings:
+                        sources_used.append(f"Proxy FSBO ({len(fsbo_listings)})")
             except Exception as e:
-                log_activity("DEBUG_ERROR", "Proxy Pool Gemini Parse Error", str(e)[:120])
-    # 👆 END OF PROXY POOL FALLBACK 👆
+                log_activity("DEBUG_ERROR", "Proxy Pool FSBO Parse Error", str(e)[:120])
+
+    # 1C. HomeHarvest Motivated-Seller Listings (Paired with FSBO)
+    try:
+        df = scrape_property(location=city_state, listing_type="for_sale", past_days=14)
+        if df is not None and not df.empty:
+            motivated_hits, regular_hits = [], []
+            for _, row in df.iterrows():
+                street_raw = _safe_str(row.get("street")) or _safe_str(row.get("full_street_line"))
+                if len(street_raw) < 5:
+                    continue
+                desc_text = _safe_str(row.get("text")).lower()
+                matched_kw = [kw for kw in motivated_keywords if kw in desc_text]
+                raw_price = row.get("list_price")
+                item = {
+                    "addressStreet": street_raw,
+                    "addressCity": _safe_str(row.get("city")) or city_only,
+                    "addressZipcode": _safe_str(row.get("zip_code")),
+                    "price": 0 if (raw_price is None or pd.isna(raw_price)) else raw_price,
+                    "statusText": (
+                        f"Motivated ({', '.join(matched_kw[:3])}): {desc_text[:120]}"
+                        if matched_kw else f"Active TX For-Sale: {desc_text[:120]}"
+                    ),
+                }
+                (motivated_hits if matched_kw else regular_hits).append(item)
+
+            hh_listings = (motivated_hits + regular_hits)[:6]
+            if hh_listings:
+                sources_used.append(f"HomeHarvest ({len(motivated_hits)} Motivated)")
+    except Exception as e:
+        log_activity("DEBUG_ERROR", "HomeHarvest Error", str(e)[:120])
+
+    combined = (fsbo_listings + hh_listings)[:10]
+    if combined:
+        return combined, " + ".join(sources_used)
 
     return [], "None"
 
