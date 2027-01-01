@@ -115,30 +115,36 @@ def ask_gemini(prompt: str):
             raise
 
 
+EXHAUSTED_PROXIES = set()
+
 def _fetch_via_proxy_pool(target_url: str, render_js: bool = False) -> str:
-    """Rotates ScraperAPI -> ZenRows -> ScrapingBee -> Decodo so anti-bot pages always load."""
+    """Rotates ZenRows -> ScrapingBee -> ScraperAPI -> Decodo and skips timed-out providers."""
     providers = [
-        ("ScraperAPI", SCRAPERAPI_KEY, SCRAPERAPI_BASE_URL, {"api_key": SCRAPERAPI_KEY, "url": target_url, **({"render": "true"} if render_js else {})}),
-        ("ZenRows", ZENROWS_API_KEY, ZENROWS_BASE_URL, {"apikey": ZENROWS_API_KEY, "url": target_url, **({"js_render": "true"} if render_js else {})}),
-        ("ScrapingBee", SCRAPINGBEE_API_KEY, SCRAPINGBEE_BASE_URL, {"api_key": SCRAPINGBEE_API_KEY, "url": target_url, "render_js": "true" if render_js else "false"}),
+        ("ZenRows", ZENROWS_API_KEY, ZENROWS_BASE_URL, {"apikey": ZENROWS_API_KEY, "url": target_url, **({"js_render": "true"} if render_js else {})}, 15),
+        ("ScrapingBee", SCRAPINGBEE_API_KEY, SCRAPINGBEE_BASE_URL, {"api_key": SCRAPINGBEE_API_KEY, "url": target_url, "render_js": "true" if render_js else "false"}, 15),
+        ("ScraperAPI", SCRAPERAPI_KEY, SCRAPERAPI_BASE_URL, {"api_key": SCRAPERAPI_KEY, "url": target_url, **({"render": "true"} if render_js else {})}, 10),
     ]
-    for name, key, base, params in providers:
-        if not key:
+    for name, key, base, params, req_timeout in providers:
+        if not key or name in EXHAUSTED_PROXIES:
             continue
         try:
-            res = requests.get(base, params=params, timeout=25)
+            res = requests.get(base, params=params, timeout=req_timeout)
             if res.status_code == 200 and len(res.text) > 400:
                 return res.text
+            if res.status_code in (401, 402, 403, 429):
+                EXHAUSTED_PROXIES.add(name)
             log_activity("DEBUG_INFO", f"{name} HTTP {res.status_code}", f"Trying next proxy for {target_url[:60]}")
         except Exception as e:
-            log_activity("DEBUG_ERROR", f"{name} Error", str(e)[:120])
+            EXHAUSTED_PROXIES.add(name)
+            log_activity("DEBUG_ERROR", f"{name} Disabled for Cycle", str(e)[:120])
+
     if DECODO_PROXY_URL and "://" in DECODO_PROXY_URL:
         try:
             res = requests.get(
                 target_url,
                 headers=BROWSER_HEADERS,
                 proxies={"http": DECODO_PROXY_URL, "https": DECODO_PROXY_URL},
-                timeout=20,
+                timeout=15,
             )
             if res.status_code == 200 and len(res.text) > 400:
                 return res.text
