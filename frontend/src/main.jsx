@@ -131,6 +131,28 @@ function RealHouseLiveLogo() {
 
 function AquaticLiveBackground() {
   const [vidIdx, setVidIdx] = useState(0);
+  const videoRef = React.useRef(null);
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (vid) {
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.play().catch(() => {});
+    }
+
+    const resumeOnTouch = () => {
+      if (videoRef.current && videoRef.current.paused) {
+        videoRef.current.play().catch(() => {});
+      }
+    };
+    window.addEventListener('touchstart', resumeOnTouch, { passive: true });
+    window.addEventListener('click', resumeOnTouch, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', resumeOnTouch);
+      window.removeEventListener('click', resumeOnTouch);
+    };
+  }, [vidIdx]);
 
   return (
     <div style={{
@@ -143,12 +165,25 @@ function AquaticLiveBackground() {
       pointerEvents: 'none',
       background: 'linear-gradient(180deg, #0ea5e9 0%, #0284c7 50%, #0369a1 100%)'
     }}>
+      <style>{`
+        video::-webkit-media-controls { display: none !important; }
+        video::-webkit-media-controls-start-playback-button { display: none !important; -webkit-appearance: none; }
+        @keyframes oceanDrift {
+          0% { transform: scale(1.06) translate(0%, 0%); }
+          50% { transform: scale(1.14) translate(-1.5%, -1%); }
+          100% { transform: scale(1.06) translate(0%, 0%); }
+        }
+      `}</style>
       <video
+        ref={videoRef}
         key={AQUATIC_WILDLIFE_VIDEOS[vidIdx]}
         src={AQUATIC_WILDLIFE_VIDEOS[vidIdx]}
         autoPlay
+        loop
         muted
         playsInline
+        preload="auto"
+        onCanPlay={() => videoRef.current?.play().catch(() => {})}
         onEnded={() => setVidIdx(prev => (prev + 1) % AQUATIC_WILDLIFE_VIDEOS.length)}
         onError={() => setVidIdx(prev => (prev + 1) % AQUATIC_WILDLIFE_VIDEOS.length)}
         style={{
@@ -156,7 +191,8 @@ function AquaticLiveBackground() {
           height: '100%',
           objectFit: 'cover',
           opacity: 1,
-          filter: 'brightness(1.2) contrast(1.1) saturate(1.25)'
+          filter: 'brightness(1.2) contrast(1.1) saturate(1.25)',
+          animation: 'oceanDrift 14s ease-in-out infinite'
         }}
       />
       <div style={{
