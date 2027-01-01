@@ -83,53 +83,6 @@ function RealHouseLiveLogo() {
 function AquaticLiveBackground() {
   const [vidIdx, setVidIdx] = useState(0);
 
-  useEffect(() => {
-    document.documentElement.style.background = 'transparent';
-    document.body.style.background = 'transparent';
-    const rootEl = document.getElementById('root');
-    if (rootEl) rootEl.style.background = 'transparent';
-  }, []);
-
-  return (
-    <div style={{
-      position: 'fixed',
-      inset: 0,
-      width: '100vw',
-      height: '100vh',
-      zIndex: 0,
-      overflow: 'hidden',
-      pointerEvents: 'none',
-      background: 'linear-gradient(180deg, #0ea5e9 0%, #0284c7 50%, #0369a1 100%)'
-    }}>
-      <video
-        key={AQUATIC_WILDLIFE_VIDEOS[vidIdx]}
-        src={AQUATIC_WILDLIFE_VIDEOS[vidIdx]}
-        autoPlay
-        loop={AQUATIC_WILDLIFE_VIDEOS.length === 1}
-        muted
-        playsInline
-        onEnded={() => setVidIdx(prev => (prev + 1) % AQUATIC_WILDLIFE_VIDEOS.length)}
-        onError={() => setVidIdx(prev => (prev + 1) % AQUATIC_WILDLIFE_VIDEOS.length)}
-        style={{
-          width: '100%',
-          height: '100%',
-          objectFit: 'cover',
-          opacity: 1,
-          filter: 'brightness(1.25) contrast(1.1) saturate(1.3)'
-        }}
-      />
-      <div style={{
-        position: 'absolute',
-        inset: 0,
-        background: 'rgba(2, 11, 24, 0.22)'
-      }} />
-    </div>
-  );
-}
-
-function AquaticLiveBackground() {
-  const [vidIdx, setVidIdx] = useState(0);
-
   return (
     <div style={{
       position: 'fixed',
