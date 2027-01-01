@@ -387,6 +387,7 @@ def extract_valid_emails(text: str) -> list[str]:
         "craigslist.org", "zillow.com", "rapidapi.com", "alterlab.io",
         "firecrawl.dev", "supabase.co", "noreply", "no-reply", "domain.com",
         "zenrows.com", "scraperapi.com", "scrapingbee.com",
+        "duckduckgo.com", "duckduckgo.co",
     )
     valid = []
     for email_addr in raw_emails:
