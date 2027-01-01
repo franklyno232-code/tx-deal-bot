@@ -391,7 +391,7 @@ def extract_valid_emails(text: str) -> list[str]:
     valid = []
     for email_addr in raw_emails:
         e_lower = email_addr.lower().strip(".")
-          e_lower = re.sub(r"\.(com|net|org|edu|gov|io|co)[a-z]+$", r".\1", e_lower)
+        e_lower = re.sub(r"\.(com|net|org|edu|gov|io|co)[a-z]+$", r".\1", e_lower)
         if ".." in e_lower or "*" in e_lower:
             continue
         if any(bad in e_lower for bad in blocked_domains):
