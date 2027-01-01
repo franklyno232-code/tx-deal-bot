@@ -26,8 +26,49 @@ const AQUATIC_WILDLIFE_VIDEOS = [
   MIXKIT_CDN + 'mixkit-fish-underwater-7055-large.mp4'
 ];
 
+function generateHousePngDataUrl(size = 512) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const s = size / 512;
+
+  const grad = ctx.createLinearGradient(0, 0, size, size);
+  grad.addColorStop(0, '#0f172a');
+  grad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = '#059669';
+  ctx.fillRect(326 * s, 122 * s, 34 * s, 70 * s);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.roundRect(142 * s, 222 * s, 228 * s, 152 * s, 12 * s);
+  ctx.fill();
+
+  ctx.fillStyle = '#10b981';
+  ctx.beginPath();
+  ctx.moveTo(256 * s, 96 * s);
+  ctx.lineTo(106 * s, 228 * s);
+  ctx.lineTo(136 * s, 248 * s);
+  ctx.lineTo(256 * s, 142 * s);
+  ctx.lineTo(376 * s, 248 * s);
+  ctx.lineTo(406 * s, 228 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#34d399';
+  ctx.font = `bold ${Math.round(38 * s)}px system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('TX WHOLESALE', 256 * s, 436 * s);
+
+  return canvas.toDataURL('image/png');
+}
+
 function RealHouseLiveLogo() {
   const [idx, setIdx] = useState(0);
+  const [loadedMap, setLoadedMap] = useState({});
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -35,6 +76,8 @@ function RealHouseLiveLogo() {
     }, 2500);
     return () => clearInterval(timer);
   }, []);
+
+  const anyLoaded = Object.values(loadedMap).some(Boolean);
 
   return (
     <div style={{
@@ -46,20 +89,26 @@ function RealHouseLiveLogo() {
       border: '2px solid #34d399',
       boxShadow: '0 0 15px rgba(52, 211, 153, 0.7)',
       flexShrink: 0,
-      background: '#065f46'
+      background: 'linear-gradient(135deg, #0f172a, #065f46)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center'
     }}>
+      {!anyLoaded && <span style={{ fontSize: '20px' }}>🏡</span>}
       {REAL_HOUSE_IMAGES.map((src, i) => (
         <img
           key={src}
           src={src}
           alt="House"
+          onLoad={() => setLoadedMap(prev => ({ ...prev, [i]: true }))}
+          onError={e => { e.target.style.display = 'none'; }}
           style={{
             position: 'absolute',
             inset: 0,
             width: '100%',
             height: '100%',
             objectFit: 'cover',
-            opacity: i === idx ? 1 : 0,
+            opacity: loadedMap[i] && i === idx ? 1 : 0,
             transform: i === idx ? 'scale(1.22) rotate(2deg)' : 'scale(1) rotate(0deg)',
             transition: 'opacity 0.8s ease-in-out, transform 2.5s ease-in-out'
           }}
@@ -92,7 +141,7 @@ function AquaticLiveBackground() {
       zIndex: 0,
       overflow: 'hidden',
       pointerEvents: 'none',
-      background: 'radial-gradient(circle at top, #042f49 0%, #020b18 100%)'
+      background: 'linear-gradient(180deg, #0ea5e9 0%, #0284c7 50%, #0369a1 100%)'
     }}>
       <video
         key={AQUATIC_WILDLIFE_VIDEOS[vidIdx]}
@@ -106,13 +155,14 @@ function AquaticLiveBackground() {
           width: '100%',
           height: '100%',
           objectFit: 'cover',
-          opacity: 0.58
+          opacity: 1,
+          filter: 'brightness(1.2) contrast(1.1) saturate(1.25)'
         }}
       />
       <div style={{
         position: 'absolute',
         inset: 0,
-        background: 'radial-gradient(circle at top, rgba(2, 11, 24, 0.3) 0%, rgba(2, 11, 24, 0.8) 100%)'
+        background: 'rgba(2, 11, 24, 0.22)'
       }} />
     </div>
   );
