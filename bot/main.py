@@ -396,9 +396,13 @@ def extract_valid_emails(text: str) -> list[str]:
         "duckduckgo.com", "duckduckgo.co",
     )
     valid = []
-    for email_addr in raw_emails:
+        for email_addr in raw_emails:
         e_lower = email_addr.lower().strip(".")
         e_lower = re.sub(r"\.(com|net|org|edu|gov|io|co)[a-z]+$", r".\1", e_lower)
+        # Fix truncated major consumer domains (.co -> .com) and reject other cut-off .co snippets
+        e_lower = re.sub(r"@(gmail|yahoo|hotmail|outlook|aol|icloud|sbcglobal|att|comcast)\.co$", r"@\1.com", e_lower)
+        if e_lower.endswith(".co"):
+            continue
         if ".." in e_lower or "*" in e_lower:
             continue
         if any(bad in e_lower for bad in blocked_domains):
