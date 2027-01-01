@@ -9,186 +9,289 @@ const BUYER_LEGAL_NAME = 'Alexander Somtoochukwu Okeke';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-const REAL_HOUSE_IMAGES = [
-  'https://unsplash.com',
-  'https://unsplash.com',
-  'https://unsplash.com',
-  'https://unsplash.com'
-];
-
-const AQUATIC_CREATURES_IMAGES = [
-  'https://unsplash.com',
-  'https://unsplash.com',
-  'https://unsplash.com',
-  'https://unsplash.com'
-];
-
-function drawFallbackHouseIcon(ctx, size) {
+function drawHouseScene(ctx, size, phase = 0) {
   const s = size / 512;
-  const grad = ctx.createLinearGradient(0, 0, size, size);
-  grad.addColorStop(0, '#0f172a');
-  grad.addColorStop(1, '#1e293b');
-  ctx.fillStyle = grad;
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, size);
+  skyGrad.addColorStop(0, '#0284c7');
+  skyGrad.addColorStop(0.55, '#38bdf8');
+  skyGrad.addColorStop(0.56, '#065f46');
+  skyGrad.addColorStop(1, '#022c22');
+  ctx.fillStyle = skyGrad;
   ctx.fillRect(0, 0, size, size);
 
-  ctx.fillStyle = '#059669';
-  ctx.fillRect(326 * s, 122 * s, 34 * s, 70 * s);
+  const cloudX = ((phase * 40) % 600) - 80;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.beginPath();
+  ctx.arc((110 + cloudX) * s, 90 * s, 28 * s, 0, Math.PI * 2);
+  ctx.arc((140 + cloudX) * s, 85 * s, 34 * s, 0, Math.PI * 2);
+  ctx.arc((172 + cloudX) * s, 92 * s, 26 * s, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#7f1d1d';
+  ctx.fillRect(324 * s, 128 * s, 32 * s, 72 * s);
 
   ctx.fillStyle = '#f8fafc';
   ctx.beginPath();
-  ctx.roundRect(142 * s, 222 * s, 228 * s, 152 * s, 12 * s);
+  ctx.roundRect(136 * s, 224 * s, 240 * s, 154 * s, 10 * s);
   ctx.fill();
 
-  ctx.fillStyle = '#10b981';
+  ctx.fillStyle = '#0f172a';
   ctx.beginPath();
-  ctx.moveTo(256 * s, 96 * s);
-  ctx.lineTo(106 * s, 228 * s);
-  ctx.lineTo(136 * s, 248 * s);
-  ctx.lineTo(256 * s, 142 * s);
-  ctx.lineTo(376 * s, 248 * s);
-  ctx.lineTo(406 * s, 228 * s);
+  ctx.moveTo(256 * s, 102 * s);
+  ctx.lineTo(104 * s, 232 * s);
+  ctx.lineTo(408 * s, 232 * s);
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#34d399';
-  ctx.font = `bold ${Math.round(38 * s)}px system-ui, -apple-system, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.fillText('TX WHOLESALE', 256 * s, 436 * s);
+  ctx.fillStyle = '#b45309';
+  ctx.beginPath();
+  ctx.roundRect(232 * s, 288 * s, 48 * s, 90 * s, [8 * s, 8 * s, 0, 0]);
+  ctx.fill();
+
+  ctx.fillStyle = '#fef08a';
+  ctx.fillRect(164 * s, 256 * s, 44 * s, 44 * s);
+  ctx.fillRect(304 * s, 256 * s, 44 * s, 44 * s);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.beginPath();
+  ctx.moveTo(226 * s, 378 * s);
+  ctx.lineTo(286 * s, 378 * s);
+  ctx.lineTo(330 * s, 512 * s);
+  ctx.lineTo(182 * s, 512 * s);
+  ctx.closePath();
+  ctx.fill();
 }
 
-function generateHousePngDataUrl(size = 512, onReady = null) {
+function generateHousePngDataUrl(size = 512) {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   const s = size / 512;
 
-  drawFallbackHouseIcon(ctx, size);
+  drawHouseScene(ctx, size, 0.2);
 
-  if (onReady) {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      ctx.clearRect(0, 0, size, size);
-      ctx.drawImage(img, 0, 0, size, size);
-
-      const overlay = ctx.createLinearGradient(0, size * 0.45, 0, size);
-      overlay.addColorStop(0, 'rgba(15, 23, 42, 0.1)');
-      overlay.addColorStop(1, 'rgba(15, 23, 42, 0.92)');
-      ctx.fillStyle = overlay;
-      ctx.fillRect(0, 0, size, size);
-
-      ctx.strokeStyle = '#10b981';
-      ctx.lineWidth = 14 * s;
-      ctx.strokeRect(7 * s, 7 * s, size - 14 * s, size - 14 * s);
-
-      ctx.fillStyle = '#34d399';
-      ctx.font = `bold ${Math.round(42 * s)}px system-ui, -apple-system, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText('TX WHOLESALE', 256 * s, 456 * s);
-
-      onReady(canvas.toDataURL('image/png'));
-    };
-    img.src = REAL_HOUSE_IMAGES[0];
-  }
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+  ctx.fillRect(0, 405 * s, size, 107 * s);
+  ctx.fillStyle = '#34d399';
+  ctx.font = `bold ${Math.round(38 * s)}px system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('TX WHOLESALE', 256 * s, 468 * s);
 
   return canvas.toDataURL('image/png');
 }
 
 function RealHouseLiveLogo() {
-  const [index, setIndex] = useState(0);
+  const canvasRef = React.useRef(null);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setIndex(prev => (prev + 1) % REAL_HOUSE_IMAGES.length);
-    }, 4000);
-    return () => clearInterval(timer);
+    let frameId;
+    const start = performance.now();
+    const render = now => {
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        drawHouseScene(ctx, 88, (now - start) / 1000);
+      }
+      frameId = requestAnimationFrame(render);
+    };
+    frameId = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(frameId);
   }, []);
 
   return (
     <div style={{
       position: 'relative',
-      width: '44px',
-      height: '44px',
+      width: '46px',
+      height: '46px',
       borderRadius: '10px',
       overflow: 'hidden',
       border: '2px solid #10b981',
-      boxShadow: '0 0 12px rgba(16, 185, 129, 0.45)',
+      boxShadow: '0 0 12px rgba(16, 185, 129, 0.5)',
       flexShrink: 0,
       background: '#0f172a'
     }}>
-      {REAL_HOUSE_IMAGES.map((src, i) => (
-        <img
-          key={src}
-          src={src}
-          alt="Real House Logo"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            opacity: i === index ? 1 : 0,
-            transform: i === index ? 'scale(1.15)' : 'scale(1)',
-            transition: 'opacity 1.2s ease-in-out, transform 4s ease-out'
-          }}
-        />
-      ))}
+      <canvas ref={canvasRef} width={88} height={88} style={{ width: '100%', height: '100%', display: 'block' }} />
       <span style={{
         position: 'absolute',
         bottom: '1px',
         right: '3px',
         fontSize: '8px',
         fontWeight: 'bold',
-        color: '#34d399',
-        textShadow: '0 1px 3px #000'
+        color: '#fff',
+        background: 'rgba(15,23,42,0.75)',
+        padding: '0 3px',
+        borderRadius: '3px'
       }}>TX</span>
     </div>
   );
 }
 
 function AquaticLiveBackground() {
-  const [index, setIndex] = useState(0);
+  const canvasRef = React.useRef(null);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setIndex(prev => (prev + 1) % AQUATIC_CREATURES_IMAGES.length);
-    }, 7000);
-    return () => clearInterval(timer);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    let animId;
+
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const fish = Array.from({ length: 18 }, (_, i) => ({
+      x: Math.random() * window.innerWidth,
+      y: 80 + Math.random() * (window.innerHeight - 160),
+      speed: 0.4 + Math.random() * 0.9,
+      size: 6 + Math.random() * 10,
+      dir: i % 2 === 0 ? 1 : -1,
+      hue: i % 3 === 0 ? '#38bdf8' : i % 3 === 1 ? '#34d399' : '#fbbf24',
+      wobble: Math.random() * Math.PI * 2
+    }));
+
+    const jellies = Array.from({ length: 4 }, () => ({
+      x: Math.random() * window.innerWidth,
+      y: Math.random() * window.innerHeight,
+      speedY: 0.25 + Math.random() * 0.35,
+      size: 16 + Math.random() * 14,
+      phase: Math.random() * Math.PI * 2
+    }));
+
+    const bubbles = Array.from({ length: 28 }, () => ({
+      x: Math.random() * window.innerWidth,
+      y: Math.random() * window.innerHeight,
+      r: 1.5 + Math.random() * 3,
+      speed: 0.5 + Math.random() * 1.2
+    }));
+
+    const draw = t => {
+      const w = canvas.width;
+      const h = canvas.height;
+
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, '#042f49');
+      bg.addColorStop(0.5, '#061e36');
+      bg.addColorStop(1, '#020b18');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.save();
+      for (let i = 0; i < 4; i++) {
+        const beamX = w * (0.2 + i * 0.22) + Math.sin(t * 0.0006 + i) * 40;
+        const beamGrad = ctx.createLinearGradient(beamX, 0, beamX + 60, h * 0.8);
+        beamGrad.addColorStop(0, 'rgba(56, 189, 248, 0.14)');
+        beamGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.moveTo(beamX - 30, 0);
+        ctx.lineTo(beamX + 30, 0);
+        ctx.lineTo(beamX + 140, h * 0.85);
+        ctx.lineTo(beamX - 90, h * 0.85);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+
+      jellies.forEach(j => {
+        j.y -= j.speedY;
+        j.phase += 0.04;
+        if (j.y < -60) {
+          j.y = h + 60;
+          j.x = Math.random() * w;
+        }
+        const pulse = Math.sin(j.phase) * 4;
+        ctx.save();
+        ctx.translate(j.x + Math.sin(j.phase * 0.5) * 12, j.y);
+        ctx.fillStyle = 'rgba(167, 139, 250, 0.28)';
+        ctx.strokeStyle = 'rgba(196, 181, 253, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, j.size + pulse, Math.PI, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        for (let k = -2; k <= 2; k++) {
+          ctx.beginPath();
+          ctx.moveTo(k * (j.size * 0.35), 0);
+          ctx.quadraticCurveTo(
+            k * (j.size * 0.35) + Math.sin(j.phase + k) * 8,
+            j.size * 0.9,
+            k * (j.size * 0.35),
+            j.size * 1.8
+          );
+          ctx.stroke();
+        }
+        ctx.restore();
+      });
+
+      fish.forEach(f => {
+        f.x += f.speed * f.dir;
+        f.wobble += 0.08;
+        if (f.dir === 1 && f.x > w + 40) f.x = -40;
+        if (f.dir === -1 && f.x < -40) f.x = w + 40;
+
+        ctx.save();
+        ctx.translate(f.x, f.y + Math.sin(f.wobble) * 5);
+        ctx.scale(f.dir, 1);
+        ctx.fillStyle = f.hue;
+        ctx.globalAlpha = 0.55;
+
+        ctx.beginPath();
+        ctx.ellipse(0, 0, f.size * 1.4, f.size * 0.7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const tailWag = Math.sin(f.wobble * 2) * 3;
+        ctx.beginPath();
+        ctx.moveTo(-f.size * 1.2, 0);
+        ctx.lineTo(-f.size * 2.1, -f.size * 0.65 + tailWag);
+        ctx.lineTo(-f.size * 2.1, f.size * 0.65 + tailWag);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      });
+
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.35)';
+      bubbles.forEach(b => {
+        b.y -= b.speed;
+        if (b.y < -10) {
+          b.y = h + 10;
+          b.x = Math.random() * w;
+        }
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      animId = requestAnimationFrame(draw);
+    };
+
+    animId = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(animId);
+      window.removeEventListener('resize', resize);
+    };
   }, []);
 
   return (
-    <div style={{
-      position: 'fixed',
-      inset: 0,
-      zIndex: 0,
-      overflow: 'hidden',
-      pointerEvents: 'none',
-      background: '#020617'
-    }}>
-      {AQUATIC_CREATURES_IMAGES.map((src, i) => (
-        <div
-          key={src}
-          style={{
-            position: 'absolute',
-            inset: '-6%',
-            backgroundImage: `url(${src})`,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-            opacity: i === index ? 0.42 : 0,
-            transform: i === index ? 'scale(1.1) translate(-1%, -1%)' : 'scale(1) translate(0%, 0%)',
-            transition: 'opacity 2s ease-in-out, transform 7s ease-in-out'
-          }}
-        />
-      ))}
-      <div style={{
-        position: 'absolute',
+    <canvas
+      ref={canvasRef}
+      style={{
+        position: 'fixed',
         inset: 0,
-        background: 'radial-gradient(circle at top, rgba(2, 6, 23, 0.5) 0%, rgba(15, 23, 42, 0.88) 100%)'
-      }} />
-    </div>
+        width: '100vw',
+        height: '100vh',
+        zIndex: 0,
+        pointerEvents: 'none'
+      }}
+    />
   );
 }
+
 function setupMobileAppPWA() {
   if (typeof document === 'undefined') return;
 
@@ -209,12 +312,8 @@ function setupMobileAppPWA() {
     m.content = content;
   });
 
-  const png180 = generateHousePngDataUrl(180, dataUrl => {
-    if (appleIcon) appleIcon.href = dataUrl;
-  });
-  const png512 = generateHousePngDataUrl(512, dataUrl => {
-    if (favicon) favicon.href = dataUrl;
-  });
+  const png180 = generateHousePngDataUrl(180);
+  const png512 = generateHousePngDataUrl(512);
 
   let appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
   if (!appleIcon) {
@@ -342,7 +441,6 @@ function App() {
       );
     }
   }
-
   async function loadAllData() {
     const { data: leadsData } = await supabase.from('leads').select('*').order('created_at', { ascending: false });
     const { data: buyersData } = await supabase.from('cash_buyers').select('*').order('reputation_score', { ascending: false }).order('created_at', { ascending: false });
@@ -612,7 +710,7 @@ function App() {
         </div>
 
         <div style={{ display: 'flex', gap: '6px', marginBottom: '16px' }}>
-                    <button
+          <button
             onClick={() => setTab('deals')}
             style={{ flex: 1, padding: '10px 6px', background: tab === 'deals' ? '#10b981' : 'rgba(30, 41, 59, 0.85)', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', fontSize: '13px', backdropFilter: 'blur(6px)' }}
           >
@@ -691,6 +789,7 @@ function App() {
                         <button
                           key={stage}
                           onClick={() => updateDealStage(lead, stage)}
+                          style={{ padding: '5px 9px', background: lead.status === stage ? '#f59e0b' : '#334155', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold' }}
                           style={{ padding: '5px 9px', background: lead.status === stage ? '#f59e0b' : '#334155', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold' }}
                         >
                           {stage}
@@ -771,6 +870,7 @@ function App() {
                   <div style={{ margin: '6px 0 12px', fontSize: '12px', color: b.buyer_email ? '#38bdf8' : '#64748b' }}>
                     {b.buyer_email ? `📧 Acquisitions Email: ${b.buyer_email}` : '📧 No public acquisitions email listed'}
                   </div>
+
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     <button
                       onClick={() => pitchBuyer(b)}
@@ -816,5 +916,4 @@ function App() {
 
 ReactDOM.createRoot(document.getElementById('root')).render(<App />);
 
-
-        
+    
