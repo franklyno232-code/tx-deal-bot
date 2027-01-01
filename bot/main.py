@@ -673,10 +673,11 @@ def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "")
         except Exception:
             pass
 
-    # 2B. Resolve Owner Name via Proxy Pool + Gemini
+       # 2B. Resolve Owner Name via Proxy Pool (Bing + DuckDuckGo) + Gemini
     if not formatted_name and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
         q_name = urllib.parse.quote(f'"{clean_street}" "{city_only_tx}" resident OR owner')
-        html = _fetch_via_proxy_pool(f"{DDG_HTML_URL}{q_name}", render_js=False)
+        bing_url = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9") + q_name
+        html = _fetch_via_proxy_pool(bing_url, render_js=False) or _fetch_via_proxy_pool(f"{DDG_HTML_URL}{q_name}", render_js=False)
         if html:
             direct_em = extract_valid_emails(html)
             if direct_em:
