@@ -18,12 +18,20 @@ const REAL_HOUSE_IMAGES = [
   PEXELS_CDN + '259588/pexels-photo-259588.jpeg?auto=compress&cs=tinysrgb&w=600'
 ];
 
+const PEXELS_VID_CDN = atob('aHR0cHM6Ly92aWRlb3MucGV4ZWxzLmNvbS92aWRlby1maWxlcy8=');
+
 const AQUATIC_WILDLIFE_PHOTOS = [
   PEXELS_CDN + '847393/pexels-photo-847393.jpeg?auto=compress&cs=tinysrgb&w=1200',
   PEXELS_CDN + '64219/dolphin-marine-mammals-water-sea-64219.jpeg?auto=compress&cs=tinysrgb&w=1200',
   PEXELS_CDN + '2765872/pexels-photo-2765872.jpeg?auto=compress&cs=tinysrgb&w=1200',
   PEXELS_CDN + '128756/pexels-photo-128756.jpeg?auto=compress&cs=tinysrgb&w=1200',
   PEXELS_CDN + '3133685/pexels-photo-3133685.jpeg?auto=compress&cs=tinysrgb&w=1200'
+];
+
+const AQUATIC_VIDEOS = [
+  PEXELS_VID_CDN + '856973/856973-sd_640_360_25fps.mp4',
+  PEXELS_VID_CDN + '1093662/1093662-sd_640_360_30fps.mp4',
+  PEXELS_VID_CDN + '3571264/3571264-sd_640_360_30fps.mp4'
 ];
 
 function generateHousePngDataUrl(size = 512) {
@@ -131,6 +139,9 @@ function RealHouseLiveLogo() {
 
 function AquaticLiveBackground() {
   const [idx, setIdx] = useState(0);
+  const [vidIdx, setVidIdx] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const videoRef = React.useRef(null);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -138,6 +149,22 @@ function AquaticLiveBackground() {
     }, 5500);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.muted = true;
+    vid.playsInline = true;
+    vid.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+
+    const unlock = () => {
+      if (videoRef.current && videoRef.current.paused) {
+        videoRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
+      }
+    };
+    window.addEventListener('touchstart', unlock, { passive: true });
+    return () => window.removeEventListener('touchstart', unlock);
+  }, [vidIdx]);
 
   return (
     <div style={{
@@ -157,6 +184,7 @@ function AquaticLiveBackground() {
           100% { transform: scale(1.05) translate(0%, 0%); }
         }
       `}</style>
+
       {AQUATIC_WILDLIFE_PHOTOS.map((src, i) => (
         <img
           key={src}
@@ -168,13 +196,37 @@ function AquaticLiveBackground() {
             width: '108%',
             height: '108%',
             objectFit: 'cover',
-            opacity: i === idx ? 1 : 0,
+            opacity: !isPlaying && i === idx ? 1 : 0,
             filter: 'brightness(1.15) contrast(1.08) saturate(1.25)',
             animation: 'aquaticSwim 11s ease-in-out infinite',
             transition: 'opacity 1.5s ease-in-out'
           }}
         />
       ))}
+
+      <video
+        ref={videoRef}
+        key={AQUATIC_VIDEOS[vidIdx]}
+        src={AQUATIC_VIDEOS[vidIdx]}
+        autoPlay
+        muted
+        playsInline
+        onPlaying={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onEnded={() => setVidIdx(prev => (prev + 1) % AQUATIC_VIDEOS.length)}
+        onError={() => { setIsPlaying(false); setVidIdx(prev => (prev + 1) % AQUATIC_VIDEOS.length); }}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          opacity: isPlaying ? 1 : 0,
+          filter: 'brightness(1.15) saturate(1.2)',
+          transition: 'opacity 0.8s ease-in-out'
+        }}
+      />
+
       <div style={{
         position: 'absolute',
         inset: 0,
