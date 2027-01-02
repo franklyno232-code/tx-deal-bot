@@ -384,22 +384,21 @@ def _clean_owner_name(raw_name: str) -> str:
     return " ".join(cleaned.split()).strip().title()
 
 
-def extract_valid_emails(text: str) -> list[str]:
+def extract_valid_emails(text: str):
     if not text:
-        return []
+        return list()
     raw_emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", str(text))
     blocked_domains = (
         "example.com", "test.com", "sentry.io", "wixpress.com",
         "craigslist.org", "zillow.com", "rapidapi.com", "alterlab.io",
         "firecrawl.dev", "supabase.co", "noreply", "no-reply", "domain.com",
         "zenrows.com", "scraperapi.com", "scrapingbee.com",
-        "duckduckgo.com", "duckduckgo.co",
+        "duckduckgo.com", "duckduckgo.co", "fastpeoplesearch.com",
     )
-        valid = []
+    valid = list()
     for email_addr in raw_emails:
         e_lower = email_addr.lower().strip(".")
         e_lower = re.sub(r"\.(com|net|org|edu|gov|io|co)[a-z]+$", r".\1", e_lower)
-        # Fix truncated major consumer domains (.co -> .com) and reject other cut-off .co snippets
         e_lower = re.sub(r"@(gmail|yahoo|hotmail|outlook|aol|icloud|sbcglobal|att|comcast)\.co$", r"@\1.com", e_lower)
         if e_lower.endswith(".co"):
             continue
