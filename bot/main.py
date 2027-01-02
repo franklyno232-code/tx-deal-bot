@@ -119,10 +119,44 @@ EXHAUSTED_PROXIES = set()
 
 def _fetch_via_proxy_pool(target_url: str, render_js: bool = False) -> str:
     """Rotates ZenRows -> ScrapingBee -> ScraperAPI -> Decodo and skips timed-out providers."""
+    is_zillow = "zillow.com" in target_url.lower()
+    use_js = render_js or is_zillow
+
     providers = [
-        ("ZenRows", ZENROWS_API_KEY, ZENROWS_BASE_URL, {"apikey": ZENROWS_API_KEY, "url": target_url, **({"js_render": "true"} if render_js else {})}, 15),
-        ("ScrapingBee", SCRAPINGBEE_API_KEY, SCRAPINGBEE_BASE_URL, {"api_key": SCRAPINGBEE_API_KEY, "url": target_url, "render_js": "true" if render_js else "false"}, 15),
-        ("ScraperAPI", SCRAPERAPI_KEY, SCRAPERAPI_BASE_URL, {"api_key": SCRAPERAPI_KEY, "url": target_url, **({"render": "true"} if render_js else {})}, 10),
+        (
+            "ZenRows",
+            ZENROWS_API_KEY,
+            ZENROWS_BASE_URL,
+            {
+                "apikey": ZENROWS_API_KEY,
+                "url": target_url,
+                **({"js_render": "true", "premium_proxy": "true"} if use_js else {}),
+            },
+            45 if use_js else 15,
+        ),
+        (
+            "ScrapingBee",
+            SCRAPINGBEE_API_KEY,
+            SCRAPINGBEE_BASE_URL,
+            {
+                "api_key": SCRAPINGBEE_API_KEY,
+                "url": target_url,
+                "render_js": "true" if use_js else "false",
+                **({"premium_proxy": "true"} if is_zillow else {}),
+            },
+            45 if use_js else 15,
+        ),
+        (
+            "ScraperAPI",
+            SCRAPERAPI_KEY,
+            SCRAPERAPI_BASE_URL,
+            {
+                "api_key": SCRAPERAPI_KEY,
+                "url": target_url,
+                **({"render": "true", "premium": "true"} if use_js else {}),
+            },
+            45 if use_js else 10,
+        ),
     ]
     for name, key, base, params, req_timeout in providers:
         if not key or name in EXHAUSTED_PROXIES:
@@ -799,14 +833,19 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
             log_activity("DEBUG_ERROR", "Firecrawl Error", str(e)[:120])
 
     # 1B. Direct Zillow FSBO Backup via Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee)
-    if not fsbo_listings and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
+     if not fsbo_listings and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
         html = _fetch_via_proxy_pool(target_url, render_js=True)
         if html:
-            clean_text = " ".join(re.sub(r"<[^>]+>", " ", html).split())[:8000]
+            next_data_match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.DOTALL)
+            if next_data_match:
+                payload_text = next_data_match.group(1)[:25000]
+            else:
+                payload_text = " ".join(re.sub(r"<[^>]+>", " ", html).split())[4000:20000]
+            
             try:
                 parsed = ask_gemini(
-                    f'Extract up to 6 For Sale By Owner (FSBO) residential listings in {city_state} from this page text. '
-                    f'Return ONLY a valid JSON list of objects with keys "street", "city", "zip", "price" (number): {clean_text}'
+                    f'Extract up to 6 For Sale By Owner (FSBO) residential listings in {city_state} from this Zillow page data. '
+                    f'Return ONLY a valid JSON list of objects with keys "street", "city", "zip", "price" (number): {payload_text}'
                 )
                 if isinstance(parsed, list):
                     fsbo_listings = [
