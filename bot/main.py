@@ -655,6 +655,115 @@ def _lookup_via_proxy_and_alterlab(full_name: str, street: str, city_state: str)
 
     return ""
 
+def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
+    formatted_name = _clean_owner_name(owner_name)
+    if not address:
+        return "", formatted_name
+
+    clean_street = re.split(r"[,#]|\b(?:apt|unit|ste|suite|lot)\b", address, flags=re.IGNORECASE)[0].strip()
+    citystatezip = city if "TX" in city.upper() else f"{city}, TX"
+    city_only_tx = f"{citystatezip.split(',')[0].strip()}, TX"
+
+    # 1. RapidAPI Pool
+    for idx, api_key in enumerate(list(RAPIDAPI_KEYS_LIST)):
+        if api_key in EXHAUSTED_RAPIDAPI_KEYS:
+            continue
+        try:
+            time.sleep(1.0)
+            res = requests.get(
+                f"https://{RAPIDAPI_HOST}/search/byaddress",
+                headers={"x-rapidapi-key": api_key, "x-rapidapi-host": RAPIDAPI_HOST},
+                params={"street": clean_street, "citystatezip": citystatezip.strip()},
+                timeout=12,
+            )
+            if res.status_code == 429:
+                EXHAUSTED_RAPIDAPI_KEYS.add(api_key)
+                continue
+            if res.status_code == 200:
+                data = res.json()
+                people = data.get("PeopleDetails") or (data.get("Records") if isinstance(data.get("Records"), list) else [])
+                if people and isinstance(people, list):
+                    top = people[0]
+                    formatted_name = _clean_owner_name(top.get("Name") or top.get("name") or formatted_name)
+                    direct = extract_valid_emails(json.dumps(top))
+                    if direct:
+                        return direct[0], formatted_name
+                    pid = top.get("Person ID") or top.get("ID") or top.get("peo_id") or top.get("id") or top.get("Link")
+                    if pid:
+                        detail_em = _fetch_rapidapi_person_email(str(pid), api_key, formatted_name)
+                        if detail_em:
+                            return detail_em, formatted_name
+                break
+        except Exception:
+            pass
+
+    # 2A. Resolve Owner Name via Context.dev + Gemini
+    if not formatted_name and CONTEXT_API_KEY:
+        try:
+            name_res = requests.post(
+                CONTEXT_SEARCH_URL,
+                headers={"Authorization": f"Bearer {CONTEXT_API_KEY}", "x-api-key": CONTEXT_API_KEY, "Content-Type": "application/json"},
+                json={"query": f'"{clean_street}" "{city_only_tx}" property owner OR resident', "limit": 3},
+                timeout=15,
+            )
+            if name_res.status_code == 200:
+                raw_txt = json.dumps(name_res.json())
+                direct_em = extract_valid_emails(raw_txt)
+                if direct_em:
+                    return direct_em[0], "Property Owner"
+                extracted_name = ask_gemini(
+                    f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {city_only_tx} from this text, or return "NONE": {raw_txt[:1500]}'
+                )
+                if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
+                    formatted_name = _clean_owner_name(extracted_name)
+        except Exception:
+            pass
+
+    # 2B. Resolve Owner Name & Email via Bing + DuckDuckGo (ScraperAPI/ZenRows/ScrapingBee)
+    if not formatted_name and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
+        q_records = urllib.parse.quote(f'"{clean_street}" "{city_only_tx}" (site:fastpeoplesearch.com OR site:truepeoplesearch.com OR site:cyberbackgroundchecks.com OR "property owner")')
+        q_general = urllib.parse.quote(f'"{clean_street}" "{city_only_tx}" resident OR owner')
+        bing_records_url = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9") + q_records
+        bing_general_url = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9") + q_general
+        ddg_url = f"{DDG_HTML_URL}{q_general}"
+
+        for target in (bing_records_url, bing_general_url, ddg_url):
+            html = _fetch_via_proxy_pool(target, render_js=False)
+            if not html:
+                continue
+            direct_em = extract_valid_emails(html)
+            if direct_em:
+                log_activity("DEBUG_INFO", f"Direct Proxy Match: {clean_street}", direct_em[0])
+                return direct_em[0], formatted_name or "Property Owner"
+            clean_snip = " ".join(re.sub(r"<[^>]+>", " ", html).split())[:3500]
+            try:
+                extracted_name = ask_gemini(
+                    f'Extract ONLY the current homeowner/resident full name (First Last) for {clean_street}, {city_only_tx} from this search snippet, or return "NONE": {clean_snip}'
+                )
+                if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
+                    formatted_name = _clean_owner_name(extracted_name)
+                    log_activity("DEBUG_INFO", f"Resolved Name via Proxy Pool: {clean_street}", formatted_name)
+                    break
+            except Exception:
+                pass
+
+    # 3. Enrichment & Proxy Pool Fallbacks
+    for source_tag, fn in [
+        ("Apollo", lambda: _lookup_via_apollo(formatted_name)),
+        ("Prospeo", lambda: _lookup_via_linkfinder_and_prospeo(formatted_name, city_only_tx)),
+        ("Blitz", lambda: _lookup_via_blitz(formatted_name, city_only_tx)),
+        ("Gamalogic", lambda: _lookup_via_gamalogic(formatted_name)),
+        ("Context", lambda: _lookup_via_context(formatted_name, clean_street, city_only_tx)),
+        ("ProxyPool/AlterLab", lambda: _lookup_via_proxy_and_alterlab(formatted_name, clean_street, city_only_tx)),
+    ]:
+        found = fn()
+        if found:
+            log_activity("DEBUG_INFO", f"Matched Email via {source_tag}", f"{clean_street} -> {found}")
+            return found, formatted_name
+
+    log_activity("DEBUG_INFO", f"Skip-Trace Miss: {clean_street}", f"Resolved Name: '{formatted_name or 'NONE'}' | RapidAPI Exhausted: {len(EXHAUSTED_RAPIDAPI_KEYS)}/{len(RAPIDAPI_KEYS_LIST)}")
+    return "", formatted_name
+
 def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     city_only = city_state.split(",")[0].strip()
     city_slug = city_only.lower().replace(" ", "-")
@@ -773,9 +882,8 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
 
     # 1C. HomeHarvest Multi-Site Pull (Redfin + Realtor + Zillow)
     try:
-        df = scrape_property(
+            df = scrape_property(
             location=city_state,
-            site_name=["redfin", "realtor", "zillow"],
             listing_type="for_sale",
             past_days=14,
         )
