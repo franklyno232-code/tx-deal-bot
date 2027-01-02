@@ -55,6 +55,8 @@ ALTERLAB_SCRAPE_URL = dec("aHR0cHM6Ly9hcGkuYWx0ZXJsYWIuaW8vdjEvc2NyYXBl")
 BLITZ_ENRICH_URL = dec("aHR0cHM6Ly9hcGkuYmxpdHotYXBpLmFpL3YyL2VucmljaG1lbnQvcGVyc29u")
 CONTEXT_SEARCH_URL = dec("aHR0cHM6Ly9hcGkuY29udGV4dC5kZXYvdjEvc2VhcmNo")
 ZILLOW_BASE = dec("aHR0cHM6Ly93d3cuemlsbG93LmNvbQ==")
+FSBO_BY_OWNER_BASE = dec("aHR0cHM6Ly93d3cuZm9yc2FsZWJ5b3duZXIuY29t")
+FSBO_COM_BASE = dec("aHR0cHM6Ly93d3cuZnNiby5jb20=")
 ARCGIS_BASE = dec("aHR0cHM6Ly9zZXJ2ZXIuYXJjZ2lzb25saW5lLmNvbS9BcmNHSVMvcmVzdC9zZXJ2aWNlcy9Xb3JsZF9JbWFnZXJ5L01hcFNlcnZlci9leHBvcnQ=")
 NOMINATIM_BASE = dec("aHR0cHM6Ly9ub21pbmF0aW0ub3BlbnN0cmVldG1hcC5vcmcvc2VhcmNo")
 APOLLO_MATCH_URL = dec("aHR0cHM6Ly9hcGkuYXBvbGxvLmlvL2FwaS92MS9wZW9wbGUvbWF0Y2g=")
@@ -117,6 +119,7 @@ def ask_gemini(prompt: str):
 
 EXHAUSTED_PROXIES = set()
 
+
 def _fetch_via_proxy_pool(target_url: str, render_js: bool = False) -> str:
     """Rotates ZenRows -> ScrapingBee -> ScraperAPI -> Decodo and skips timed-out providers."""
     is_zillow = "zillow.com" in target_url.lower()
@@ -178,7 +181,7 @@ def _fetch_via_proxy_pool(target_url: str, render_js: bool = False) -> str:
                 target_url,
                 headers=BROWSER_HEADERS,
                 proxies={"http": DECODO_PROXY_URL, "https": DECODO_PROXY_URL},
-                timeout=15,
+                timeout=30 if use_js else 15,
             )
             if res.status_code == 200 and len(res.text) > 400:
                 return res.text
@@ -652,121 +655,17 @@ def _lookup_via_proxy_and_alterlab(full_name: str, street: str, city_state: str)
 
     return ""
 
-def lookup_owner_email_by_address(address: str, city: str, owner_name: str = "") -> tuple[str, str]:
-    formatted_name = _clean_owner_name(owner_name)
-    if not address:
-        return "", formatted_name
-
-    clean_street = re.split(r"[,#]|\b(?:apt|unit|ste|suite|lot)\b", address, flags=re.IGNORECASE)[0].strip()
-    citystatezip = city if "TX" in city.upper() else f"{city}, TX"
-    city_only_tx = f"{citystatezip.split(',')[0].strip()}, TX"
-
-    # 1. RapidAPI Pool
-    for idx, api_key in enumerate(list(RAPIDAPI_KEYS_LIST)):
-        if api_key in EXHAUSTED_RAPIDAPI_KEYS:
-            continue
-        try:
-            time.sleep(1.0)
-            res = requests.get(
-                f"https://{RAPIDAPI_HOST}/search/byaddress",
-                headers={"x-rapidapi-key": api_key, "x-rapidapi-host": RAPIDAPI_HOST},
-                params={"street": clean_street, "citystatezip": citystatezip.strip()},
-                timeout=12,
-            )
-            if res.status_code == 429:
-                EXHAUSTED_RAPIDAPI_KEYS.add(api_key)
-                continue
-            if res.status_code == 200:
-                data = res.json()
-                people = data.get("PeopleDetails") or (data.get("Records") if isinstance(data.get("Records"), list) else [])
-                if people and isinstance(people, list):
-                    top = people[0]
-                    formatted_name = _clean_owner_name(top.get("Name") or top.get("name") or formatted_name)
-                    direct = extract_valid_emails(json.dumps(top))
-                    if direct:
-                        return direct[0], formatted_name
-                    pid = top.get("Person ID") or top.get("ID") or top.get("peo_id") or top.get("id") or top.get("Link")
-                    if pid:
-                        detail_em = _fetch_rapidapi_person_email(str(pid), api_key, formatted_name)
-                        if detail_em:
-                            return detail_em, formatted_name
-                break
-        except Exception:
-            pass
-
-    # 2A. Resolve Owner Name via Context.dev + Gemini
-    if not formatted_name and CONTEXT_API_KEY:
-        try:
-            name_res = requests.post(
-                CONTEXT_SEARCH_URL,
-                headers={"Authorization": f"Bearer {CONTEXT_API_KEY}", "x-api-key": CONTEXT_API_KEY, "Content-Type": "application/json"},
-                json={"query": f'"{clean_street}" "{city_only_tx}" property owner OR resident', "limit": 3},
-                timeout=15,
-            )
-            if name_res.status_code == 200:
-                raw_txt = json.dumps(name_res.json())
-                direct_em = extract_valid_emails(raw_txt)
-                if direct_em:
-                    return direct_em[0], "Property Owner"
-                extracted_name = ask_gemini(
-                    f'Extract ONLY the homeowner/resident full name (First Last) for {clean_street}, {city_only_tx} from this text, or return "NONE": {raw_txt[:1500]}'
-                )
-                if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
-                    formatted_name = _clean_owner_name(extracted_name)
-        except Exception:
-            pass
-        # 2B. Resolve Owner Name & Email via Bing + DuckDuckGo (ScraperAPI/ZenRows/ScrapingBee)
-    if not formatted_name and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
-        q_records = urllib.parse.quote(f'"{clean_street}" "{city_only_tx}" (site:fastpeoplesearch.com OR site:truepeoplesearch.com OR site:cyberbackgroundchecks.com OR "property owner")')
-        q_general = urllib.parse.quote(f'"{clean_street}" "{city_only_tx}" resident OR owner')
-        bing_records_url = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9") + q_records
-        bing_general_url = dec("aHR0cHM6Ly93d3cuYmluZy5jb20vc2VhcmNoP3E9") + q_general
-        ddg_url = f"{DDG_HTML_URL}{q_general}"
-
-        for target in (bing_records_url, bing_general_url, ddg_url):
-            html = _fetch_via_proxy_pool(target, render_js=False)
-            if not html:
-                continue
-            direct_em = extract_valid_emails(html)
-            if direct_em:
-                log_activity("DEBUG_INFO", f"Direct Proxy Match: {clean_street}", direct_em[0])
-                return direct_em[0], formatted_name or "Property Owner"
-            clean_snip = " ".join(re.sub(r"<[^>]+>", " ", html).split())[:3500]
-            try:
-                extracted_name = ask_gemini(
-                    f'Extract ONLY the current homeowner/resident full name (First Last) for {clean_street}, {city_only_tx} from this search snippet, or return "NONE": {clean_snip}'
-                )
-                if isinstance(extracted_name, str) and extracted_name.strip().upper() != "NONE" and len(extracted_name.split()) >= 2:
-                    formatted_name = _clean_owner_name(extracted_name)
-                    log_activity("DEBUG_INFO", f"Resolved Name via Proxy Pool: {clean_street}", formatted_name)
-                    break
-            except Exception:
-                pass
-      
-    # 3. Enrichment & Proxy Pool Fallbacks
-    for source_tag, fn in [
-        ("Apollo", lambda: _lookup_via_apollo(formatted_name)),
-        ("Prospeo", lambda: _lookup_via_linkfinder_and_prospeo(formatted_name, city_only_tx)),
-        ("Blitz", lambda: _lookup_via_blitz(formatted_name, city_only_tx)),
-        ("Gamalogic", lambda: _lookup_via_gamalogic(formatted_name)),
-        ("Context", lambda: _lookup_via_context(formatted_name, clean_street, city_only_tx)),
-        ("ProxyPool/AlterLab", lambda: _lookup_via_proxy_and_alterlab(formatted_name, clean_street, city_only_tx)),
-    ]:
-        found = fn()
-        if found:
-            log_activity("DEBUG_INFO", f"Matched Email via {source_tag}", f"{clean_street} -> {found}")
-            return found, formatted_name
-
-    log_activity("DEBUG_INFO", f"Skip-Trace Miss: {clean_street}", f"Resolved Name: '{formatted_name or 'NONE'}' | RapidAPI Exhausted: {len(EXHAUSTED_RAPIDAPI_KEYS)}/{len(RAPIDAPI_KEYS_LIST)}")
-    return "", formatted_name
-
-# ==============================================================================
-# 4. TEXAS PROPERTY DISCOVERY (HOMEHARVEST + FIRECRAWL + CRAIGSLIST)
-# ==============================================================================
 def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     city_only = city_state.split(",")[0].strip()
     city_slug = city_only.lower().replace(" ", "-")
-    target_url = f"{ZILLOW_BASE}/{city_slug}-tx/fsbo/"
+
+    # Fast, low-block FSBO sites first -> Zillow fallback
+    fsbo_targets = [
+        ("ForSaleByOwner", f"{FSBO_BY_OWNER_BASE}/search/list/{city_slug}-texas", False),
+        ("FSBO.com", f"{FSBO_COM_BASE}/listings/search/results/?search_city={urllib.parse.quote(city_only)}&search_state=TX", False),
+        ("Zillow", f"{ZILLOW_BASE}/{city_slug}-tx/fsbo/", True),
+    ]
+
     motivated_keywords = [
         "fsbo", "for sale by owner", "as-is", "as is", "investor",
         "handyman", "tlc", "fixer", "motivated", "cash only",
@@ -781,91 +680,105 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     def _safe_str(val) -> str:
         return "" if (val is None or pd.isna(val)) else str(val).strip()
 
-    # 1A. Direct Zillow FSBO via Firecrawl v2 Structured JSON
-    if FIRECRAWL_API_KEY:
-        try:
-            fc_res = requests.post(
-                FIRECRAWL_SCRAPE_URL,
-                headers={"Authorization": f"Bearer {FIRECRAWL_API_KEY}", "Content-Type": "application/json"},
-                json={
-                    "url": target_url,
-                    "formats": [{
-                        "type": "json",
-                        "prompt": "Extract all For Sale By Owner (FSBO) houses listed on this page with their street address, city, zip code, and numeric asking price.",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "listings": {
-                                    "type": "array",
-                                    "items": {
-                                        "type": "object",
-                                        "properties": {
-                                            "street": {"type": "string"},
-                                            "city": {"type": "string"},
-                                            "zip": {"type": "string"},
-                                            "price": {"type": "number"},
-                                        },
-                                        "required": ["street"],
-                                    },
-                                }
-                            },
-                            "required": ["listings"],
-                        },
-                    }],
-                },
-                timeout=45,
-            )
-            if fc_res.status_code == 200:
-                extracted = fc_res.json().get("data", {}).get("json", {}).get("listings", [])
-                fsbo_listings = [
-                    {
-                        "addressStreet": str(it.get("street") or "").strip(),
-                        "addressCity": str(it.get("city") or city_only).strip(),
-                        "addressZipcode": str(it.get("zip") or "").strip(),
-                        "price": it.get("price") or 0,
-                        "statusText": "Zillow FSBO (Firecrawl JSON)",
-                    }
-                    for it in extracted[:6] if len(str(it.get("street") or "").strip()) >= 5
-                ]
-                if fsbo_listings:
-                    sources_used.append(f"Firecrawl FSBO ({len(fsbo_listings)})")
-        except Exception as e:
-            log_activity("DEBUG_ERROR", "Firecrawl Error", str(e)[:120])
+    # 1A & 1B. FSBO Discovery (Firecrawl -> Proxy Pool Rotation)
+    for source_name, target_url, needs_js in fsbo_targets:
+        if len(fsbo_listings) >= 6:
+            break
 
-    # 1B. Direct Zillow FSBO Backup via Proxy Pool (ScraperAPI -> ZenRows -> ScrapingBee)
-     if not fsbo_listings and (SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY):
-        html = _fetch_via_proxy_pool(target_url, render_js=True)
-        if html:
-            next_data_match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.DOTALL)
-            if next_data_match:
-                payload_text = next_data_match.group(1)[:25000]
-            else:
-                payload_text = " ".join(re.sub(r"<[^>]+>", " ", html).split())[4000:20000]
-            
+        # 1A. Firecrawl v2 Structured JSON
+        if FIRECRAWL_API_KEY and source_name in ("ForSaleByOwner", "Zillow"):
             try:
-                parsed = ask_gemini(
-                    f'Extract up to 6 For Sale By Owner (FSBO) residential listings in {city_state} from this Zillow page data. '
-                    f'Return ONLY a valid JSON list of objects with keys "street", "city", "zip", "price" (number): {payload_text}'
+                fc_res = requests.post(
+                    FIRECRAWL_SCRAPE_URL,
+                    headers={"Authorization": f"Bearer {FIRECRAWL_API_KEY}", "Content-Type": "application/json"},
+                    json={
+                        "url": target_url,
+                        "formats": [{
+                            "type": "json",
+                            "prompt": f"Extract all For Sale By Owner (FSBO) houses in {city_state} listed on this page with their street address, city, zip code, and numeric asking price.",
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "listings": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "street": {"type": "string"},
+                                                "city": {"type": "string"},
+                                                "zip": {"type": "string"},
+                                                "price": {"type": "number"},
+                                            },
+                                            "required": ["street"],
+                                        },
+                                    }
+                                },
+                                "required": ["listings"],
+                            },
+                        }],
+                    },
+                    timeout=30,
                 )
-                if isinstance(parsed, list):
-                    fsbo_listings = [
+                if fc_res.status_code == 200:
+                    extracted = fc_res.json().get("data", {}).get("json", {}).get("listings", [])
+                    new_hits = [
                         {
                             "addressStreet": str(it.get("street") or "").strip(),
                             "addressCity": str(it.get("city") or city_only).strip(),
                             "addressZipcode": str(it.get("zip") or "").strip(),
                             "price": it.get("price") or 0,
-                            "statusText": "Zillow FSBO (Proxy Pool)",
+                            "statusText": f"{source_name} FSBO (Firecrawl JSON)",
                         }
-                        for it in parsed[:6] if len(str(it.get("street") or "").strip()) >= 5
+                        for it in extracted[:6] if len(str(it.get("street") or "").strip()) >= 5
                     ]
-                    if fsbo_listings:
-                        sources_used.append(f"Proxy FSBO ({len(fsbo_listings)})")
+                    if new_hits:
+                        fsbo_listings.extend(new_hits)
+                        sources_used.append(f"{source_name} FC ({len(new_hits)})")
+                        continue
             except Exception as e:
-                log_activity("DEBUG_ERROR", "Proxy Pool FSBO Parse Error", str(e)[:120])
+                log_activity("DEBUG_ERROR", f"{source_name} Firecrawl Error", str(e)[:120])
 
-    # 1C. HomeHarvest Motivated-Seller Listings (Paired with FSBO)
+        # 1B. Proxy Pool Rotation (ZenRows -> ScrapingBee -> ScraperAPI -> Decodo)
+        if SCRAPERAPI_KEY or ZENROWS_API_KEY or SCRAPINGBEE_API_KEY or (DECODO_PROXY_URL and "://" in DECODO_PROXY_URL):
+            html = _fetch_via_proxy_pool(target_url, render_js=needs_js)
+            if html:
+                next_data_match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.DOTALL)
+                if next_data_match:
+                    payload_text = next_data_match.group(1)[:25000]
+                else:
+                    clean_text = " ".join(re.sub(r"<[^>]+>", " ", html).split())
+                    payload_text = clean_text[1500:18000] if len(clean_text) > 2000 else clean_text
+
+                try:
+                    parsed = ask_gemini(
+                        f'Extract up to 6 For Sale By Owner (FSBO) residential listings in {city_state} from this {source_name} page data. '
+                        f'Return ONLY a valid JSON list of objects with keys "street", "city", "zip", "price" (number): {payload_text}'
+                    )
+                    if isinstance(parsed, list):
+                        new_hits = [
+                            {
+                                "addressStreet": str(it.get("street") or "").strip(),
+                                "addressCity": str(it.get("city") or city_only).strip(),
+                                "addressZipcode": str(it.get("zip") or "").strip(),
+                                "price": it.get("price") or 0,
+                                "statusText": f"{source_name} FSBO (Proxy Pool)",
+                            }
+                            for it in parsed[:6] if len(str(it.get("street") or "").strip()) >= 5
+                        ]
+                        if new_hits:
+                            fsbo_listings.extend(new_hits)
+                            sources_used.append(f"{source_name} ({len(new_hits)})")
+                except Exception as e:
+                    log_activity("DEBUG_ERROR", f"{source_name} Parse Error", str(e)[:120])
+
+    # 1C. HomeHarvest Multi-Site Pull (Redfin + Realtor + Zillow)
     try:
-        df = scrape_property(location=city_state, listing_type="for_sale", past_days=14)
+        df = scrape_property(
+            location=city_state,
+            site_name=["redfin", "realtor", "zillow"],
+            listing_type="for_sale",
+            past_days=14,
+        )
         if df is not None and not df.empty:
             motivated_hits, regular_hits = [], []
             for _, row in df.iterrows():
@@ -893,7 +806,17 @@ def _fetch_listings_step1(city_state: str) -> tuple[list, str]:
     except Exception as e:
         log_activity("DEBUG_ERROR", "HomeHarvest Error", str(e)[:120])
 
-    combined = (fsbo_listings + hh_listings)[:10]
+    # Deduplicate by street address before returning
+    seen_streets = set()
+    combined = []
+    for prop in (fsbo_listings + hh_listings):
+        street_key = prop["addressStreet"].lower()
+        if street_key not in seen_streets:
+            seen_streets.add(street_key)
+            combined.append(prop)
+        if len(combined) >= 10:
+            break
+
     if combined:
         return combined, " + ".join(sources_used)
 
